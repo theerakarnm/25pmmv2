@@ -8,7 +8,7 @@ import { PatientNotFound } from "./errors.ts";
 
 const BLANK_CHARACTERS = " \t\n\v\f\r";
 
-const noRealName = sql`(${users.customName} IS NULL OR trim(${users.customName}, ${BLANK_CHARACTERS}) = '')`;
+export const noRealName = sql`(${users.customName} IS NULL OR trim(${users.customName}, ${BLANK_CHARACTERS}) = '')`;
 
 const filterConditions: Record<PatientFilter, SQL | undefined> = {
   all: undefined,

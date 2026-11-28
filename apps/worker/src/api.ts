@@ -1,6 +1,6 @@
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "@effect/platform";
-import { Context, Schema } from "effect";
-import { messageTypes, patientStatuses, repeatTypes, repeatUntils, staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
+import { Context, ParseResult, Schema } from "effect";
+import { appliedProtocolStatuses, jobStatuses, messageTypes, patientStatuses, repeatTypes, repeatUntils, staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
 import {
   CannotChangeSelf,
   ChannelIdTaken,
@@ -314,6 +314,114 @@ export class PatientsGroup extends HttpApiGroup.make("patients")
   )
   .middleware(Authentication) {}
 
+const HISTORY_LIMIT_MAX = 100;
+const CURSOR_PATTERN = /^(\d{1,16})_(.{1,100})$/;
+
+export const historyRanges = ["7d", "30d", "all"] as const;
+
+/** The cursor decodes to a typed position, so no handler parses a string. */
+const HistoryCursor = Schema.transformOrFail(Schema.String, Schema.Struct({ scheduledAt: Schema.Number, jobId: Schema.String }), {
+  strict: true,
+  decode: (value, _options, ast) => {
+    const match = CURSOR_PATTERN.exec(value);
+    return match === null ? ParseResult.fail(new ParseResult.Type(ast, value)) : ParseResult.succeed({ scheduledAt: Number(match[1]), jobId: match[2] ?? "" });
+  },
+  encode: ({ scheduledAt, jobId }) => ParseResult.succeed(`${scheduledAt}_${jobId}`),
+}).annotations(invalid("cursor"));
+
+export const encodeHistoryCursor = Schema.encodeSync(HistoryCursor);
+
+export const HistoryQuery = Schema.Struct({
+  status: Schema.optional(Schema.Literal(...jobStatuses).annotations(invalid("status"))),
+  protocolId: Schema.optional(Schema.String.annotations(invalid("protocolId"))),
+  range: Schema.optionalWith(Schema.Literal(...historyRanges).annotations(invalid("range")), { default: () => "all" }),
+  cursor: Schema.optional(HistoryCursor),
+  limit: Schema.optionalWith(boundedInt("limit", 1, HISTORY_LIMIT_MAX), { default: () => 20 }),
+}).annotations(invalid("query"));
+export type HistoryQuery = Schema.Schema.Type<typeof HistoryQuery>;
+
+const JobMessage = {
+  jobId: Schema.String,
+  scheduledAt: Schema.Number,
+  sentAt: Schema.NullOr(Schema.Number),
+  protocolId: Schema.String,
+  protocolName: Schema.String,
+  messageType: Schema.Literal(...messageTypes),
+  content: Schema.String,
+  previewUrl: Schema.NullOr(Schema.String),
+  altText: Schema.NullOr(Schema.String),
+  status: Schema.Literal(...jobStatuses),
+  lastError: Schema.NullOr(Schema.String),
+};
+
+export const HistoryResponse = Schema.Struct({ items: Schema.Array(Schema.Struct(JobMessage)), nextCursor: Schema.NullOr(Schema.String) });
+
+export const PatientDetailResponse = Schema.Struct({
+  patient: PatientListItem,
+  applications: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      protocolId: Schema.String,
+      protocolName: Schema.String,
+      status: Schema.Literal(...appliedProtocolStatuses),
+      appliedAt: Schema.Number,
+      expiresAt: Schema.Number,
+      day: Schema.Number,
+      durationDays: Schema.Number,
+      nextSendAt: Schema.NullOr(Schema.Number),
+    }),
+  ),
+  history: HistoryResponse,
+});
+
+export class HistoryGroup extends HttpApiGroup.make("history")
+  .add(HttpApiEndpoint.get("patient", "/patients/:id").setPath(PatientIdPath).addSuccess(PatientDetailResponse).addError(PatientNotFound).addError(DatabaseUnavailable))
+  .add(
+    HttpApiEndpoint.get("history", "/patients/:id/history")
+      .setPath(PatientIdPath)
+      .setUrlParams(HistoryQuery)
+      .addSuccess(HistoryResponse)
+      .addError(PatientNotFound)
+      .addError(DatabaseUnavailable),
+  )
+  .middleware(Authentication) {}
+
+const DashboardJob = Schema.Struct({
+  ...JobMessage,
+  patientId: Schema.String,
+  displayName: Schema.String,
+  customName: Schema.NullOr(Schema.String),
+});
+
+export const DashboardResponse = Schema.Struct({
+  activePatients: Schema.Number,
+  activePatientsWithoutName: Schema.Number,
+  protocolsInUse: Schema.Number,
+  activeApplications: Schema.Number,
+  today: Schema.Struct({ sent: Schema.Number, pending: Schema.Number, failed: Schema.Number, total: Schema.Number }),
+  successRate7d: Schema.Struct({ rate: Schema.NullOr(Schema.Number), sent: Schema.Number, failed: Schema.Number }),
+  upcoming: Schema.Array(DashboardJob),
+  sent: Schema.Array(DashboardJob),
+  failed: Schema.Array(DashboardJob),
+  recentCompleted: Schema.Array(
+    Schema.Struct({
+      applicationId: Schema.String,
+      patientId: Schema.String,
+      displayName: Schema.String,
+      customName: Schema.NullOr(Schema.String),
+      protocolId: Schema.String,
+      protocolName: Schema.String,
+      appliedAt: Schema.Number,
+      expiresAt: Schema.Number,
+    }),
+  ),
+  lineTokenRejected: Schema.Boolean,
+});
+
+export class DashboardGroup extends HttpApiGroup.make("dashboard")
+  .add(HttpApiEndpoint.get("get", "/dashboard").addSuccess(DashboardResponse).addError(DatabaseUnavailable))
+  .middleware(Authentication) {}
+
 const PROTOCOL_TEXT_MAX_LENGTH = 200;
 const PROTOCOL_DESCRIPTION_MAX_LENGTH = 2000;
 const PROTOCOL_SEARCH_MAX_LENGTH = 100;
@@ -595,6 +703,8 @@ export class Api extends HttpApi.make("25pmm")
   .add(StaffGroup)
   .add(InvitesGroup)
   .add(PatientsGroup)
+  .add(HistoryGroup)
+  .add(DashboardGroup)
   .add(ProtocolsGroup)
   .add(ApplyGroup)
   .add(UploadsGroup)

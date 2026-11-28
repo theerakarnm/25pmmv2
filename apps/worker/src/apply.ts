@@ -61,7 +61,7 @@ function expandableDetails(details: readonly DetailRow[]) {
 
 const noOrganization = Effect.die("organization of a signed-in session is missing");
 
-const clinicTimezone = (organizationId: string) =>
+export const clinicTimezone = (organizationId: string) =>
   query("findTimezone", (db) => db.select({ timezone: organizations.timezone }).from(organizations).where(eq(organizations.id, organizationId))).pipe(
     // The session joined this organization, so a missing row is a broken invariant, not a client error.
     Effect.flatMap((found) => (found[0] === undefined ? noOrganization : Effect.succeed(found[0].timezone))),

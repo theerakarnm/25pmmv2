@@ -185,6 +185,20 @@ function instantAt(date: CalendarDate, sendTime: SendTime, timezone: Timezone): 
   return new Date(wallMs - (wallClockAsUtcMs(new Date(firstGuess), timezone) - firstGuess));
 }
 
+/** The instant the clinic-local day starts, `dayOffset` days from the day `instant` falls on. */
+export function localDayStart(instant: Date, dayOffset: number, timezone: Timezone): Date {
+  const { year, month, day } = localDateOf(instant, timezone);
+  // Date.UTC rolls an out-of-range day into the right month, so the offset never needs 24h arithmetic.
+  const target = new Date(Date.UTC(year, month - 1, day + dayOffset));
+  return instantAt({ year: target.getUTCFullYear(), month: target.getUTCMonth() + 1, day: target.getUTCDate() }, { hour: 0, minute: 0 }, timezone);
+}
+
+/** Calendar days from the local day of `from` to the local day of `to`; negative when `to` is earlier. */
+export function localDaysBetween(from: Date, to: Date, timezone: Timezone): number {
+  const dayKey = ({ year, month, day }: CalendarDate) => Date.UTC(year, month - 1, day);
+  return (dayKey(localDateOf(to, timezone)) - dayKey(localDateOf(from, timezone))) / MILLISECONDS_PER_DAY;
+}
+
 function nextDay(date: CalendarDate): CalendarDate {
   const next = new Date(Date.UTC(date.year, date.month - 1, date.day) + MILLISECONDS_PER_DAY);
   return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };

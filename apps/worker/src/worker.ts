@@ -3,7 +3,9 @@ import { Effect, Layer } from "effect";
 import { Api } from "./api.ts";
 import { ApplyGroupLive } from "./apply.ts";
 import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAuthenticationLive } from "./auth.ts";
+import { DashboardGroupLive } from "./dashboard.ts";
 import { consumeDeadLetter, consumeDispatchMessage, dispatchCron, logAlert, type DispatchAlert, type Settled } from "./dispatch.ts";
+import { HistoryGroupLive } from "./history.ts";
 import { consumeEventMessage } from "./line-events.ts";
 import { LineWebhookGroupLive } from "./line-webhook.ts";
 import { PatientsGroupLive } from "./patients.ts";
@@ -47,6 +49,8 @@ export function makeHandler(
     Layer.provide(StaffGroupLive),
     Layer.provide(InvitesGroupLive),
     Layer.provide(PatientsGroupLive),
+    Layer.provide(HistoryGroupLive),
+    Layer.provide(DashboardGroupLive),
     Layer.provide(ProtocolsGroupLive),
     Layer.provide(ApplyGroupLive),
     Layer.provide(UploadsGroupLive),
