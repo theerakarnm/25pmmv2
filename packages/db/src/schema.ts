@@ -125,6 +125,8 @@ export const protocolDetails = sqliteTable(
     repeatValue: text("repeat_value"),
     previewUrl: text("preview_url"),
     altText: text("alt_text"),
+    // Jobs reference detail rows, so an edit retires rows instead of deleting them.
+    removedAt: integer("removed_at"),
   },
   () => [
     oneOf("protocol_details_message_type_check", "message_type", messageTypes),

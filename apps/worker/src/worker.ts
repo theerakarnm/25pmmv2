@@ -5,10 +5,13 @@ import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAu
 import { consumeEventMessage } from "./line-events.ts";
 import { LineWebhookGroupLive } from "./line-webhook.ts";
 import { PatientsGroupLive } from "./patients.ts";
+import { ProtocolsGroupLive } from "./protocols.ts";
+import { UploadsGroupLive } from "./uploads.ts";
 import { OrganizationsGroupLive, SettingsGroupLive } from "./settings.ts";
 import { InvitesGroupLive, StaffGroupLive } from "./staff.ts";
 import {
-  BucketUnwired,
+  Bucket,
+  BucketLive,
   ClockLive,
   ConfigLive,
   CryptoLive,
@@ -21,10 +24,14 @@ import {
 
 type WebHandler = (request: Request) => Promise<Response>;
 
-const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>) =>
-  Layer.mergeAll(DbLive(env.DB), ClockLive, ConfigLive(env), CryptoLive, BucketUnwired, DispatchQueueUnwired, EventsQueueLive(env.EVENTS_QUEUE), lineClient);
+const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>, bucket: Layer.Layer<Bucket>) =>
+  Layer.mergeAll(DbLive(env.DB), ClockLive, ConfigLive(env), CryptoLive, bucket, DispatchQueueUnwired, EventsQueueLive(env.EVENTS_QUEUE), lineClient);
 
-export function makeHandler(env: Env, lineClient: Layer.Layer<LineClient> = LineClientUnwired): WebHandler {
+export function makeHandler(
+  env: Env,
+  lineClient: Layer.Layer<LineClient> = LineClientUnwired,
+  bucket: Layer.Layer<Bucket> = BucketLive(env.BUCKET),
+): WebHandler {
   const apiLayer = HttpApiBuilder.api(Api).pipe(
     Layer.provide(AuthGroupLive),
     Layer.provide(OrganizationsGroupLive),
@@ -32,11 +39,13 @@ export function makeHandler(env: Env, lineClient: Layer.Layer<LineClient> = Line
     Layer.provide(StaffGroupLive),
     Layer.provide(InvitesGroupLive),
     Layer.provide(PatientsGroupLive),
+    Layer.provide(ProtocolsGroupLive),
+    Layer.provide(UploadsGroupLive),
     Layer.provide(LineWebhookGroupLive),
     Layer.provide(AuthenticationLive),
     Layer.provide(AdminAuthenticationLive),
     Layer.provide(BootstrapAuthenticationLive),
-    Layer.provide(servicesLayer(env, lineClient)),
+    Layer.provide(servicesLayer(env, lineClient, bucket)),
   );
   return HttpApiBuilder.toWebHandler(Layer.mergeAll(apiLayer, HttpServer.layerContext)).handler;
 }
@@ -54,7 +63,7 @@ function handlerFor(env: Env): WebHandler {
 async function consumeEvents(batch: MessageBatch, env: Env, lineClient: Layer.Layer<LineClient>): Promise<void> {
   // Sequential on purpose: a batch is small and one failing message must not cancel its neighbours.
   for (const message of batch.messages) {
-    const done = await Effect.runPromise(consumeEventMessage(message.body).pipe(Effect.provide(servicesLayer(env, lineClient))));
+    const done = await Effect.runPromise(consumeEventMessage(message.body).pipe(Effect.provide(servicesLayer(env, lineClient, BucketLive(env.BUCKET)))));
     if (done) message.ack();
     else message.retry();
   }

@@ -1,6 +1,6 @@
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "@effect/platform";
 import { Context, Schema } from "effect";
-import { patientStatuses, staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
+import { messageTypes, patientStatuses, repeatTypes, repeatUntils, staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
 import {
   CannotChangeSelf,
   ChannelIdTaken,
@@ -8,15 +8,21 @@ import {
   EmailTaken,
   Forbidden,
   InvalidInviteToken,
+  InvalidProtocol,
+  InvalidUpload,
   LastAdmin,
   InvalidWebhookBody,
+  LengthRequired,
   LineUnavailable,
   PayloadTooLarge,
   PatientNotFound,
+  ProtocolNotFound,
   QueueUnavailable,
   StaffAlreadyActive,
   StaffNotFound,
+  StorageUnavailable,
   Unauthorized,
+  UnsupportedMediaType,
 } from "./errors.ts";
 
 export const SESSION_COOKIE = "__Host-sid";
@@ -301,6 +307,184 @@ export class PatientsGroup extends HttpApiGroup.make("patients")
   )
   .middleware(Authentication) {}
 
+const PROTOCOL_TEXT_MAX_LENGTH = 200;
+const PROTOCOL_DESCRIPTION_MAX_LENGTH = 2000;
+const PROTOCOL_SEARCH_MAX_LENGTH = 100;
+const EXPIRY_DAYS_MAX = 3650;
+const MESSAGES_MAX = 100;
+const ORDER_MAX = 1000;
+const CONTENT_MAX_LENGTH = 50_000;
+const ALT_TEXT_MAX_LENGTH = 400;
+const UPLOAD_KEY_MAX_LENGTH = 200;
+
+const jsonInt = (field: string, min: number, max: number) =>
+  Schema.Number.annotations(invalid(field)).pipe(Schema.int(invalid(field)), Schema.between(min, max, invalid(field))).annotations(invalid(field));
+const protocolText = (field: string) =>
+  Schema.Trim.pipe(Schema.minLength(1, invalid(field)), Schema.maxLength(PROTOCOL_TEXT_MAX_LENGTH, invalid(field))).annotations(invalid(field));
+// Exact, so a failure reports the field's own message instead of also listing undefined with the rejected value.
+const optionalExact = <S extends Schema.Schema.Any>(schema: S) => Schema.optionalWith(schema, { exact: true });
+// GET returns absent message fields as null, so null must decode as absent for a client to save what it loaded.
+// The null-or-value union carries the fixed message so a rejected value is never echoed.
+const optionalOrNull = <S extends Schema.Schema.Any>(field: string, schema: S) =>
+  Schema.optionalWith(
+    Schema.transform(Schema.Union(schema, Schema.Null.annotations(invalid(field))).annotations(invalid(field)), Schema.UndefinedOr(Schema.typeSchema(schema)), {
+      strict: true,
+      decode: (value) => value ?? undefined,
+      encode: (value) => value ?? null,
+    }),
+    { exact: true },
+  );
+const boundedString = (field: string, max: number) => Schema.String.pipe(Schema.maxLength(max, invalid(field))).annotations(invalid(field));
+
+// Each member carries the fixed message because a failed union otherwise lists every member with the rejected value.
+const MessageType = Schema.Union(
+  Schema.Literal("TEXT").annotations(invalid("messageType")),
+  Schema.Literal("IMAGE").annotations(invalid("messageType")),
+  Schema.Literal("VIDEO").annotations(invalid("messageType")),
+  Schema.Literal("FLEX").annotations(invalid("messageType")),
+).annotations(invalid("messageType"));
+const RepeatType = Schema.Union(
+  Schema.Literal("ONCE").annotations(invalid("repeatType")),
+  Schema.Literal("DAILY").annotations(invalid("repeatType")),
+  Schema.Literal("WEEKLY").annotations(invalid("repeatType")),
+  Schema.Literal("MONTHLY").annotations(invalid("repeatType")),
+).annotations(invalid("repeatType"));
+const RepeatUntil = Schema.Union(
+  Schema.Literal("PROTOCOL_EXPIRY").annotations(invalid("repeatUntil")),
+  Schema.Literal("N_TIMES").annotations(invalid("repeatUntil")),
+  Schema.Literal("CUSTOM_DATE").annotations(invalid("repeatUntil")),
+).annotations(invalid("repeatUntil"));
+
+/** Cross-field rules (schedule, media, uploads) run after decoding, in protocols.ts. */
+export const ProtocolMessageInput = Schema.Struct({
+  order: jsonInt("order", 1, ORDER_MAX),
+  messageType: MessageType,
+  content: boundedString("content", CONTENT_MAX_LENGTH),
+  repeatType: RepeatType,
+  sendTime: Schema.String.annotations(invalid("sendTime")),
+  dayOfWeek: optionalOrNull("dayOfWeek", Schema.Number.annotations(invalid("dayOfWeek"))),
+  dayOfMonth: optionalOrNull("dayOfMonth", Schema.Number.annotations(invalid("dayOfMonth"))),
+  repeatUntil: optionalOrNull("repeatUntil", RepeatUntil),
+  repeatValue: optionalOrNull("repeatValue", boundedString("repeatValue", PROTOCOL_TEXT_MAX_LENGTH)),
+  previewUrl: optionalOrNull("previewUrl", boundedString("previewUrl", UPLOAD_KEY_MAX_LENGTH)),
+  altText: optionalOrNull("altText", boundedString("altText", ALT_TEXT_MAX_LENGTH)),
+}).annotations(invalid("message"));
+export type ProtocolMessageInput = Schema.Schema.Type<typeof ProtocolMessageInput>;
+
+export const ProtocolPayload = Schema.Struct({
+  name: protocolText("name"),
+  condition: protocolText("condition"),
+  description: optionalExact(Schema.NullOr(boundedString("description", PROTOCOL_DESCRIPTION_MAX_LENGTH))),
+  expiryDays: jsonInt("expiryDays", 1, EXPIRY_DAYS_MAX),
+  messages: Schema.Array(ProtocolMessageInput).pipe(Schema.minItems(1, invalid("messages")), Schema.maxItems(MESSAGES_MAX, invalid("messages"))).annotations(invalid("messages")),
+}).annotations(invalid("body"));
+export type ProtocolPayload = Schema.Schema.Type<typeof ProtocolPayload>;
+
+export const ProtocolsQuery = Schema.Struct({
+  search: optionalExact(Schema.Trim.pipe(Schema.maxLength(PROTOCOL_SEARCH_MAX_LENGTH, invalid("search"))).annotations(invalid("search"))),
+  condition: optionalExact(boundedString("condition", PROTOCOL_TEXT_MAX_LENGTH)),
+}).annotations(invalid("query"));
+
+const ProtocolIdPath = Schema.Struct({ id: Schema.String });
+
+export const ProtocolListItem = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  condition: Schema.String,
+  expiryDays: Schema.Number,
+  messageCount: Schema.Number,
+  patientCount: Schema.Number,
+  createdAt: Schema.Number,
+});
+
+export const ProtocolMessage = Schema.Struct({
+  id: Schema.String,
+  order: Schema.Number,
+  messageType: Schema.Literal(...messageTypes),
+  content: Schema.String,
+  repeatType: Schema.Literal(...repeatTypes),
+  sendTime: Schema.String,
+  dayOfWeek: Schema.NullOr(Schema.Number),
+  dayOfMonth: Schema.NullOr(Schema.Number),
+  repeatUntil: Schema.Literal(...repeatUntils),
+  repeatValue: Schema.NullOr(Schema.String),
+  previewUrl: Schema.NullOr(Schema.String),
+  altText: Schema.NullOr(Schema.String),
+});
+
+export const ProtocolDetail = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  condition: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  expiryDays: Schema.Number,
+  createdAt: Schema.Number,
+  messages: Schema.Array(ProtocolMessage),
+});
+
+export class ProtocolsGroup extends HttpApiGroup.make("protocols")
+  .add(
+    HttpApiEndpoint.get("list", "/protocols")
+      .setUrlParams(ProtocolsQuery)
+      .addSuccess(Schema.Array(ProtocolListItem))
+      .addError(DatabaseUnavailable)
+      .middleware(Authentication),
+  )
+  .add(
+    HttpApiEndpoint.get("get", "/protocols/:id")
+      .setPath(ProtocolIdPath)
+      .addSuccess(ProtocolDetail)
+      .addError(ProtocolNotFound)
+      .addError(DatabaseUnavailable)
+      .middleware(Authentication),
+  )
+  .add(
+    HttpApiEndpoint.post("create", "/protocols")
+      .setPayload(ProtocolPayload)
+      .addSuccess(Schema.Struct({ id: Schema.String }), { status: 201 })
+      .addError(InvalidProtocol)
+      .addError(StorageUnavailable)
+      .addError(DatabaseUnavailable)
+      .middleware(Authentication),
+  )
+  .add(
+    HttpApiEndpoint.put("update", "/protocols/:id")
+      .setPath(ProtocolIdPath)
+      .setPayload(ProtocolPayload)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(ProtocolNotFound)
+      .addError(InvalidProtocol)
+      .addError(StorageUnavailable)
+      .addError(DatabaseUnavailable)
+      .middleware(Authentication),
+  )
+  .add(
+    HttpApiEndpoint.post("archive", "/protocols/:id/archive")
+      .setPath(ProtocolIdPath)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(ProtocolNotFound)
+      .addError(DatabaseUnavailable)
+      .middleware(AdminAuthentication),
+  ) {}
+
+export const uploadKinds = ["image", "video", "preview"] as const;
+export type UploadKind = (typeof uploadKinds)[number];
+
+export const UploadQuery = Schema.Struct({ kind: Schema.Literal(...uploadKinds).annotations(invalid("kind")) }).annotations(invalid("query"));
+
+/** No payload schema: the body is streamed to the bucket, never buffered. */
+export class UploadsGroup extends HttpApiGroup.make("uploads").add(
+  HttpApiEndpoint.post("upload", "/uploads")
+    .setUrlParams(UploadQuery)
+    .addSuccess(Schema.Struct({ key: Schema.String }), { status: 201 })
+    .addError(InvalidUpload)
+    .addError(LengthRequired)
+    .addError(PayloadTooLarge)
+    .addError(UnsupportedMediaType)
+    .addError(StorageUnavailable)
+    .middleware(Authentication),
+) {}
+
 /** No payload schema: the handler reads the raw bytes itself, because the signature covers them. */
 export class LineWebhookGroup extends HttpApiGroup.make("lineWebhook").add(
   HttpApiEndpoint.post("receive", "/line/webhook")
@@ -319,4 +503,6 @@ export class Api extends HttpApi.make("25pmm")
   .add(StaffGroup)
   .add(InvitesGroup)
   .add(PatientsGroup)
+  .add(ProtocolsGroup)
+  .add(UploadsGroup)
   .add(LineWebhookGroup) {}

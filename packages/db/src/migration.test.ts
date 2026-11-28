@@ -158,6 +158,16 @@ describe("protocol details", () => {
   });
 });
 
+describe("protocol details removal", () => {
+  test("a new detail is live, and removal is recorded on the row because jobs keep pointing at it", () => {
+    insertOrg("org1", "c1");
+    insertAppliedProtocol();
+    expect(db.query("SELECT removed_at FROM protocol_details WHERE id = 'd1'").get()).toEqual({ removed_at: null });
+    db.run("UPDATE protocol_details SET removed_at = 5000 WHERE id = 'd1'");
+    expect(db.query("SELECT removed_at FROM protocol_details WHERE id = 'd1'").get()).toEqual({ removed_at: 5000 });
+  });
+});
+
 describe("staff", () => {
   beforeEach(() => insertOrg("org1", "c1"));
 

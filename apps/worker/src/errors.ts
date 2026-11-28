@@ -39,3 +39,35 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()("Payl
 
 /** Only after the signature verified: the sender is LINE, so a shape we cannot read is not an authentication failure. */
 export class InvalidWebhookBody extends Schema.TaggedError<InvalidWebhookBody>()("InvalidWebhookBody", {}, HttpApiSchema.annotations({ status: 400 })) {}
+
+export class ProtocolNotFound extends Schema.TaggedError<ProtocolNotFound>()("ProtocolNotFound", {}, HttpApiSchema.annotations({ status: 404 })) {}
+
+export const invalidProtocolReasons = [
+  "order_duplicate",
+  "repeat_until_required",
+  "schedule_invalid",
+  "content_invalid",
+  "preview_required",
+  "preview_not_allowed",
+  "alt_text_required",
+  "alt_text_not_allowed",
+  "upload_key_invalid",
+  "upload_missing",
+  "preview_too_large",
+] as const;
+
+/** The reason is one of a fixed set, so it can say what failed without repeating what the client sent. */
+export class InvalidProtocol extends Schema.TaggedError<InvalidProtocol>()(
+  "InvalidProtocol",
+  { reason: Schema.Literal(...invalidProtocolReasons) },
+  HttpApiSchema.annotations({ status: 400 }),
+) {}
+
+export class LengthRequired extends Schema.TaggedError<LengthRequired>()("LengthRequired", {}, HttpApiSchema.annotations({ status: 411 })) {}
+
+export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaType>()("UnsupportedMediaType", {}, HttpApiSchema.annotations({ status: 415 })) {}
+
+/** Zero length, or a body that does not match its Content-Length. */
+export class InvalidUpload extends Schema.TaggedError<InvalidUpload>()("InvalidUpload", {}, HttpApiSchema.annotations({ status: 400 })) {}
+
+export class StorageUnavailable extends Schema.TaggedError<StorageUnavailable>()("StorageUnavailable", {}, HttpApiSchema.annotations({ status: 503 })) {}

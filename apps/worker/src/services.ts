@@ -1,5 +1,5 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { Context, Effect, Layer, Option, type Redacted } from "effect";
+import { Context, Data, Effect, Layer, Option, type Redacted } from "effect";
 import type { EventMessage } from "./api.ts";
 import * as schema from "@25pmm/db/schema";
 import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
@@ -120,14 +120,55 @@ export const CryptoLive = Layer.succeed(Crypto, {
     }),
 });
 
+/** length_mismatch: the body did not match its declared size. unavailable: any other storage failure. */
+export class BucketFailure extends Data.TaggedError("BucketFailure")<{ readonly reason: "length_mismatch" | "unavailable" }> {}
+
 export class Bucket extends Context.Tag("25pmm/Bucket")<
   Bucket,
-  { readonly put: (key: string, body: ArrayBuffer) => Effect.Effect<void> }
+  {
+    readonly put: (key: string, body: ReadableStream<Uint8Array>, size: number, contentType: string) => Effect.Effect<void, BucketFailure>;
+    /** None when the object does not exist. */
+    readonly head: (key: string) => Effect.Effect<Option.Option<number>, BucketFailure>;
+  }
 >() {}
 
-export const BucketUnwired = Layer.succeed(Bucket, {
-  put: () => Effect.die(new Error("Bucket is not wired yet")),
-});
+/** R2 only takes a stream of known length, so the body goes through a FixedLengthStream. */
+async function putFixedLength(bucket: R2Bucket, key: string, body: ReadableStream<Uint8Array>, size: number, contentType: string): Promise<void> {
+  let sourceEnded = false;
+  let received = 0;
+  const counted = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      controller.enqueue(chunk);
+    },
+    flush() {
+      sourceEnded = true;
+    },
+  });
+  const fixed = new FixedLengthStream(size);
+  const piped = body.pipeThrough(counted).pipeTo(fixed.writable);
+  try {
+    await Promise.all([bucket.put(key, fixed.readable, { httpMetadata: { contentType } }), piped]);
+  } catch (error) {
+    // A source that failed midway is a transport problem; only a cleanly ended body of the wrong size is a mismatch.
+    if (sourceEnded && received !== size) throw new BucketFailure({ reason: "length_mismatch" });
+    throw error;
+  }
+}
+
+export const BucketLive = (bucket: R2Bucket) =>
+  Layer.succeed(Bucket, {
+    put: (key, body, size, contentType) =>
+      Effect.tryPromise({
+        try: () => putFixedLength(bucket, key, body, size, contentType),
+        catch: (error) => (error instanceof BucketFailure ? error : new BucketFailure({ reason: "unavailable" })),
+      }),
+    head: (key) =>
+      Effect.tryPromise({
+        try: async () => Option.fromNullable((await bucket.head(key))?.size),
+        catch: () => new BucketFailure({ reason: "unavailable" }),
+      }),
+  });
 
 export class DispatchQueue extends Context.Tag("25pmm/DispatchQueue")<
   DispatchQueue,

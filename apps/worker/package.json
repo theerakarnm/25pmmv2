@@ -7,6 +7,7 @@
     "dev": "wrangler dev --local"
   },
   "dependencies": {
+    "@25pmm/core": "workspace:*",
     "@25pmm/db": "workspace:*",
     "@effect/platform": "0.97.2",
     "drizzle-orm": "0.45.4",
