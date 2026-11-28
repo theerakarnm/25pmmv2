@@ -248,7 +248,7 @@ const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
 const LINE_PUSH_TIMEOUT_MS = 10_000;
 
 function classifyPush(status: number): PushOutcome {
-  if ((status >= 200 && status < 300) || status === 409) return { _tag: "Accepted" };
+  if (status >= 200 && status < 300) return { _tag: "Accepted" };
   if (status === 429 || status >= 500) return { _tag: "Retryable", reason: `line ${status}` };
   return { _tag: "Rejected", status };
 }

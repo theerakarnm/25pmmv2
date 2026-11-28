@@ -325,13 +325,16 @@ describe("consumer", () => {
     expect(await job()).toMatchObject({ status: "SENT", last_error: null, attempt_count: 2 });
   });
 
-  test("409 from LINE counts as accepted", async () => {
+  test("409 from LINE fails the job without retry", async () => {
     await seedJob();
     const fetched = LineClientLive(async () => new Response("{}", { status: 409 }));
     const direct = makeQueueHandler(fetched, fixedClock, () => {});
-    const message = { id: "m", timestamp: new Date(0), attempts: 1, body: { jobId: JOB }, ack: () => {}, retry: () => {} };
+    let acked = 0;
+    let retried = 0;
+    const message = { id: "m", timestamp: new Date(0), attempts: 1, body: { jobId: JOB }, ack: () => { acked += 1; }, retry: () => { retried += 1; } };
     await direct({ queue: "25pmm-dispatch", messages: [message], ackAll: () => {}, retryAll: () => {} } as unknown as MessageBatch, env);
-    expect(await job()).toMatchObject({ status: "SENT", sent_at: NOW });
+    expect(await job()).toMatchObject({ status: "FAILED", last_error: "line 409", sent_at: null });
+    expect({ acked, retried }).toEqual({ acked: 1, retried: 0 });
   });
 
   test("another 4xx fails the job once with a short error and no retry", async () => {
@@ -430,7 +433,7 @@ describe("LineClientLive.push", () => {
 
   test("classifies statuses and network failures", async () => {
     const status = async (code: number) => (await pushWith(text, () => new Response("{}", { status: code }))).outcome;
-    expect(await status(409)).toEqual({ _tag: "Accepted" });
+    expect(await status(409)).toEqual({ _tag: "Rejected", status: 409 });
     expect(await status(429)).toEqual({ _tag: "Retryable", reason: "line 429" });
     expect(await status(502)).toEqual({ _tag: "Retryable", reason: "line 502" });
     expect(await status(400)).toEqual({ _tag: "Rejected", status: 400 });
