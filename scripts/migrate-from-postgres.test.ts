@@ -130,8 +130,8 @@ describe("migrate-from-postgres", () => {
     expect(db.query("SELECT id, name, archived_at, expiry_days FROM protocols").all()).toEqual([{ id: "p1", name: "Post-op", archived_at: null, expiry_days: 30 }]);
     expect(db.query("SELECT id, \"order\", send_time, repeat_until, repeat_value, preview_url, alt_text, removed_at FROM protocol_details ORDER BY id").all()).toEqual([
       { id: "d1", order: 1, send_time: "09:07", repeat_until: "PROTOCOL_EXPIRY", repeat_value: null, preview_url: null, alt_text: null, removed_at: null },
-      { id: "d2", order: 2, send_time: "10:00", repeat_until: "N_TIMES", repeat_value: "3", preview_url: null, alt_text: null, removed_at: null },
-      { id: "d3", order: 3, send_time: "11:00", repeat_until: "CUSTOM_DATE", repeat_value: "2027-01-01", preview_url: null, alt_text: null, removed_at: null },
+      { id: "d2", order: 2, send_time: "10:00", repeat_until: "N_TIMES", repeat_value: "3", preview_url: "https://x.test/v.jpg", alt_text: null, removed_at: null },
+      { id: "d3", order: 3, send_time: "11:00", repeat_until: "CUSTOM_DATE", repeat_value: "2027-01-01", preview_url: null, alt_text: "Notification", removed_at: null },
     ]);
     expect(db.query("SELECT id, user_id, protocol_id, applied_at, expires_at, status FROM user_protocols").all()).toEqual([
       { id: "up1", user_id: "u1", protocol_id: "p1", applied_at: 1900, expires_at: 99000, status: "ACTIVE" },
@@ -168,14 +168,47 @@ describe("migrate-from-postgres", () => {
     expect(result.writes).toBe(0);
   });
 
-  test("job snapshot takes the current detail type and content, with no preview or alt text", async () => {
+  test("job snapshot takes the current detail type and content, with the preview and alt text the legacy send derived", async () => {
     const rows = fixture();
     const { db } = await success(rows);
     expect(db.query("SELECT id, message_type, content, preview_url, alt_text FROM scheduled_jobs ORDER BY id").all()).toEqual([
       { id: "j1", message_type: "TEXT", content: "it's ''q'' line1\nline2; -- ก็ได้ 'x'", preview_url: null, alt_text: null },
-      { id: "j2", message_type: "VIDEO", content: "https://x.test/v.mp4", preview_url: null, alt_text: null },
-      { id: "j3", message_type: "FLEX", content: "{\"type\":\"bubble\"}", preview_url: null, alt_text: null },
+      { id: "j2", message_type: "VIDEO", content: "https://x.test/v.mp4", preview_url: "https://x.test/v.jpg", alt_text: null },
+      { id: "j3", message_type: "FLEX", content: "{\"type\":\"bubble\"}", preview_url: null, alt_text: "Notification" },
     ]);
+  });
+
+  test("a .MOV video derives a .jpg preview regardless of case", async () => {
+    const rows = fixture();
+    const detail = rows.protocol_details?.[1];
+    if (detail === undefined) throw new Error("fixture");
+    detail.content = "https://x.test/clip.v2.MOV";
+    const { db } = await success(rows);
+    expect(db.query("SELECT preview_url FROM protocol_details WHERE id = 'd2'").get()).toEqual({ preview_url: "https://x.test/clip.v2.jpg" });
+    expect(db.query("SELECT preview_url FROM scheduled_jobs WHERE id = 'j2'").get()).toEqual({ preview_url: "https://x.test/clip.v2.jpg" });
+  });
+
+  test("video details whose content cannot give a preview are refused, naming every one, and nothing is written", async () => {
+    const rows = fixture();
+    const [, video, flex] = rows.protocol_details ?? [];
+    if (video === undefined || flex === undefined) throw new Error("fixture");
+    video.content = "https://secret.test/stream.m3u8";
+    rows.protocol_details = [
+      ...(rows.protocol_details ?? []),
+      { ...video, id: "d4", order: 4, content: "https://secret.test/movie.webm" },
+      { ...video, id: "d5", order: 5, content: "https://secret.test/ok.mp4" },
+    ];
+    const result = await exportSql(rows);
+    expect(result.error).toBeInstanceOf(MigrationError);
+    expect((result.error as MigrationError).code).toBe("VIDEO_PREVIEW_UNDERIVABLE");
+    const message = (result.error as MigrationError).message;
+    expect(message).toContain("d2");
+    expect(message).toContain("d4");
+    expect(message).not.toContain("d5");
+    expect(message).toMatch(/fix .*content.*legacy.*rerun/i);
+    expect(message).not.toContain("secret.test");
+    expect(result.writes).toBe(0);
+    expect(result.printed).toEqual([]);
   });
 
   test("a job whose detail is missing fails with ids", async () => {

@@ -26,7 +26,6 @@ import {
   type FetchLine,
   LineClient,
   LineClientLive,
-  LineClientUnwired,
 } from "./services.ts";
 
 type WebHandler = (request: Request) => Promise<Response>;
@@ -38,7 +37,7 @@ type Services = Layer.Layer.Success<ReturnType<typeof servicesLayer>>;
 
 export function makeHandler(
   env: Env,
-  lineClient: Layer.Layer<LineClient> = LineClientUnwired,
+  lineClient: Layer.Layer<LineClient> = LineClientLive(lineFetch),
   bucket: Layer.Layer<Bucket> = BucketLive(env.BUCKET),
   clock: Layer.Layer<Clock> = ClockLive,
 ): WebHandler {
@@ -121,7 +120,7 @@ export function makeQueueHandler(
 
 export function makeScheduledHandler(clock: Layer.Layer<Clock> = ClockLive): (controller: ScheduledController, env: Env) => Promise<void> {
   return (_controller, env) =>
-    Effect.runPromise(dispatchCron(env.DB).pipe(Effect.provide(servicesLayer(env, LineClientUnwired, BucketLive(env.BUCKET), clock))));
+    Effect.runPromise(dispatchCron(env.DB).pipe(Effect.provide(servicesLayer(env, LineClientLive(lineFetch), BucketLive(env.BUCKET), clock))));
 }
 
 export default {

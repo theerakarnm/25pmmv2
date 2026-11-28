@@ -1,9 +1,9 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { Context, Data, Effect, Layer, Option, Redacted } from "effect";
+import { Context, Data, Effect, Layer, Option, Redacted, Schema } from "effect";
 import type { EventMessage } from "./api.ts";
 import * as schema from "@25pmm/db/schema";
 import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
-import { QueueUnavailable, type LineUnavailable } from "./errors.ts";
+import { LineUnavailable, QueueUnavailable } from "./errors.ts";
 
 declare global {
   // Secrets are absent from the generated Env type, so they are declared here by name only.
@@ -284,14 +284,46 @@ export class LineClient extends Context.Tag("25pmm/LineClient")<
   }
 >() {}
 
-/** Only push is real; verifyToken and getProfile stay unwired until their lane. */
-export const LineClientLive = (fetchLine: FetchLine) =>
-  Layer.succeed(LineClient, {
-    push: push(fetchLine),
-    verifyToken: () => Effect.die(new Error("LineClient is not wired yet")),
-    getProfile: () => Effect.die(new Error("LineClient is not wired yet")),
+const LINE_BOT_INFO_URL = "https://api.line.me/v2/bot/info";
+const LINE_PROFILE_URL = "https://api.line.me/v2/bot/profile/";
+
+const BotInfoBody = Schema.Struct({ basicId: Schema.String, userId: Schema.String });
+const ProfileBody = Schema.Struct({ displayName: Schema.String, pictureUrl: Schema.optional(Schema.String) });
+
+const lineGet = (fetchLine: FetchLine, url: string, token: Redacted.Redacted<string>) =>
+  Effect.tryPromise({
+    try: () => fetchLine(url, { method: "GET", headers: { authorization: `Bearer ${Redacted.value(token)}` }, signal: AbortSignal.timeout(LINE_PUSH_TIMEOUT_MS) }),
+    catch: () => new LineUnavailable(),
   });
 
+const readBody = <A, I>(schema: Schema.Schema<A, I>, response: Response) =>
+  Effect.tryPromise(() => response.json()).pipe(
+    Effect.flatMap(Schema.decodeUnknown(schema)),
+    Effect.mapError(() => new LineUnavailable()),
+  );
+
+const verifyToken = (fetchLine: FetchLine) => (token: Redacted.Redacted<string>): Effect.Effect<CredentialCheck, LineUnavailable> =>
+  Effect.gen(function* () {
+    const response = yield* lineGet(fetchLine, LINE_BOT_INFO_URL, token);
+    if (response.status === 401) return { _tag: "Rejected" };
+    if (response.status !== 200) return yield* new LineUnavailable();
+    const body = yield* readBody(BotInfoBody, response);
+    return { _tag: "Accepted", basicId: body.basicId, botUserId: body.userId };
+  });
+
+const getProfile = (fetchLine: FetchLine) => (token: Redacted.Redacted<string>, lineUserId: string): Effect.Effect<Option.Option<LineProfile>, LineUnavailable> =>
+  Effect.gen(function* () {
+    const response = yield* lineGet(fetchLine, `${LINE_PROFILE_URL}${encodeURIComponent(lineUserId)}`, token);
+    if (response.status === 429 || response.status >= 500) return yield* new LineUnavailable();
+    if (response.status < 200 || response.status >= 300) return Option.none();
+    const body = yield* readBody(ProfileBody, response);
+    return Option.some({ displayName: body.displayName, pictureUrl: body.pictureUrl ?? null });
+  });
+
+export const LineClientLive = (fetchLine: FetchLine) =>
+  Layer.succeed(LineClient, { push: push(fetchLine), verifyToken: verifyToken(fetchLine), getProfile: getProfile(fetchLine) });
+
+/** For tests only: no runtime path uses it. */
 export const LineClientUnwired = Layer.succeed(LineClient, {
   push: () => Effect.die(new Error("LineClient is not wired yet")),
   verifyToken: () => Effect.die(new Error("LineClient is not wired yet")),

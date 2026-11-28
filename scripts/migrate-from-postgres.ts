@@ -227,12 +227,30 @@ function protocolInserts(rows: readonly Row[]): string[] {
   );
 }
 
+const VIDEO_EXTENSION = /\.(mp4|mov)$/i;
+const FLEX_ALT_TEXT = "Notification";
+
+type Derived = { readonly previewUrl: string | null; readonly altText: string | null };
+
+// LINE requires both fields and v2 never invents them at send time, so export fills them as the legacy send did.
+function derive(detail: Row): Derived {
+  const type = oneOf("protocol_details", detail, "message_type", messageTypes);
+  if (type === "VIDEO") return { previewUrl: text("protocol_details", detail, "content").replace(VIDEO_EXTENSION, ".jpg"), altText: null };
+  return { previewUrl: null, altText: type === "FLEX" ? FLEX_ALT_TEXT : null };
+}
+
+function assertVideoPreviewsDerivable(rows: readonly Row[]): void {
+  const bad = rows.filter((row) => oneOf("protocol_details", row, "message_type", messageTypes) === "VIDEO" && !VIDEO_EXTENSION.test(text("protocol_details", row, "content"))).map(rowId);
+  if (bad.length > 0) throw new MigrationError("VIDEO_PREVIEW_UNDERIVABLE", `details ${bad.join(", ")}: fix the content URL in the legacy data to end in .mp4 or .mov, then rerun`);
+}
+
 function detailInserts(rows: readonly Row[]): string[] {
   const t = "protocol_details";
   const columns = ["id", "protocol_id", "order", "message_type", "content", "repeat_type", "send_time", "day_of_week", "day_of_month", "repeat_until", "repeat_value", "preview_url", "alt_text", "removed_at"];
-  return rows.map((row) =>
-    insert(t, columns, [text(t, row, "id"), text(t, row, "protocol_id"), int(t, row, "order"), oneOf(t, row, "message_type", messageTypes), text(t, row, "content"), oneOf(t, row, "repeat_type", repeatTypes), text(t, row, "send_time"), nullableInt(t, row, "day_of_week"), nullableInt(t, row, "day_of_month"), oneOf(t, row, "repeat_until", repeatUntils), nullableText(t, row, "repeat_value"), null, null, null]),
-  );
+  return rows.map((row) => {
+    const { previewUrl, altText } = derive(row);
+    return insert(t, columns, [text(t, row, "id"), text(t, row, "protocol_id"), int(t, row, "order"), oneOf(t, row, "message_type", messageTypes), text(t, row, "content"), oneOf(t, row, "repeat_type", repeatTypes), text(t, row, "send_time"), nullableInt(t, row, "day_of_week"), nullableInt(t, row, "day_of_month"), oneOf(t, row, "repeat_until", repeatUntils), nullableText(t, row, "repeat_value"), previewUrl, altText, null]);
+  });
 }
 
 function userProtocolInserts(rows: readonly Row[]): string[] {
@@ -251,7 +269,8 @@ function jobInserts(rows: readonly Row[], detailRows: readonly Row[]): string[] 
     const detailId = text(t, row, "detail_id");
     const detail = details.get(detailId);
     if (detail === undefined) throw new MigrationError("MISSING_DETAIL", `job=${rowId(row)} detail=${detailId}`);
-    const values = [text(t, row, "id"), text(t, row, "user_protocol_id"), detailId, oneOf("protocol_details", detail, "message_type", messageTypes), text("protocol_details", detail, "content"), null, null, oneOf(t, row, "status", jobStatuses), int(t, row, "scheduled_at"), null, nullableInt(t, row, "sent_at"), int(t, row, "retry_count"), nullableText(t, row, "error_message")];
+    const { previewUrl, altText } = derive(detail);
+    const values = [text(t, row, "id"), text(t, row, "user_protocol_id"), detailId, oneOf("protocol_details", detail, "message_type", messageTypes), text("protocol_details", detail, "content"), previewUrl, altText, oneOf(t, row, "status", jobStatuses), int(t, row, "scheduled_at"), null, nullableInt(t, row, "sent_at"), int(t, row, "retry_count"), nullableText(t, row, "error_message")];
     return insert(t, columns, values);
   });
 }
@@ -274,6 +293,7 @@ export async function run({ env, argv, reader, writeFile: write, nowMs, print }:
   const jobs = await select(reader, "scheduled_jobs", SELECTS.scheduledJobs);
   const staff = await select(reader, "staff_users", SELECTS.staffUsers);
 
+  assertVideoPreviewsDerivable(details);
   const organizationStatements = await organizationInserts(organizations, keys);
   const staffUsers = await staffInserts(staff, nowMs);
   const statements = [
