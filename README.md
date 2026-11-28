@@ -7,11 +7,10 @@ The frontend is not part of this repo.
 
 ## Status
 
-As of 2026-11-28 the repo holds the schedule engine, the D1 schema, and the sessions lane of the Worker.
-`apps/worker` serves `POST /sign-in`, `POST /logout`, and `GET /me`.
-`scheduled` and `queue` are empty on purpose, and no LINE or R2 work exists yet.
+As of 2026-11-27 the repo holds this brief only.
+There is no application code, schema, or Worker config yet.
 The spec waits for a new screen design from Theerakarn.
-Do not write `docs/PLAN.md` and do not implement beyond this lane until that design is in hand.
+Do not write `docs/PLAN.md` and do not implement until that design is in hand.
 Freelance Coordinator owns the spec after that.
 Nothing has been handed over.
 
