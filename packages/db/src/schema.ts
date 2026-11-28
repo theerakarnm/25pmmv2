@@ -34,6 +34,7 @@ export const organizations = sqliteTable(
     keyVersion: integer("key_version").notNull(),
     timezone: text("timezone", { enum: timezones }).notNull().default("Asia/Bangkok"),
     lineBasicId: text("line_basic_id"),
+    lineTokenRejected: integer("line_token_rejected").notNull().default(0),
     createdAt: integer("created_at").notNull(),
   },
   () => [oneOf("organizations_timezone_check", "timezone", timezones)],

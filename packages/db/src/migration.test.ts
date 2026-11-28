@@ -177,6 +177,13 @@ describe("organizations", () => {
     expect(db.query("SELECT timezone FROM organizations WHERE id = 'org1'").get()).toEqual({ timezone: "Asia/Bangkok" });
   });
 
+  test("a clinic inserted without the rejected-token flag has it cleared, and the flag column accepts a set value", () => {
+    insertOrg("org1", "c1");
+    expect(db.query("SELECT line_token_rejected FROM organizations WHERE id = 'org1'").get()).toEqual({ line_token_rejected: 0 });
+    db.run("UPDATE organizations SET line_token_rejected = 1 WHERE id = 'org1'");
+    expect(db.query("SELECT line_token_rejected FROM organizations WHERE id = 'org1'").get()).toEqual({ line_token_rejected: 1 });
+  });
+
   test("a timezone outside the three supported ones is rejected", () => {
     expect(() => insertOrg("org1", "c1", "Europe/London")).toThrow("CHECK constraint failed: organizations_timezone_check");
   });

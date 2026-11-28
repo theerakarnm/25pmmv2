@@ -2,15 +2,15 @@ import { HttpApiBuilder, HttpServerRequest } from "@effect/platform";
 import { and, eq, gt } from "drizzle-orm";
 import { Duration, Effect, Layer, Option, Redacted } from "effect";
 import { organizations, sessions, staffUsers } from "@25pmm/db/schema";
-import { Api, Authentication, SESSION_COOKIE, sessionSecurity, CurrentStaff, type CurrentStaffValue } from "./api.ts";
+import { AdminAuthentication, Api, Authentication, BootstrapAuthentication, SESSION_COOKIE, sessionSecurity, CurrentStaff, type CurrentStaffValue } from "./api.ts";
 import { encodeBase64Url } from "./base64url.ts";
-import { DatabaseUnavailable, Unauthorized } from "./errors.ts";
-import { parsePasswordHash, spendDummyDerive, verifyPassword } from "./password.ts";
+import { DatabaseUnavailable, Forbidden, Unauthorized } from "./errors.ts";
+import { parsePasswordHash, secretsEqual, spendDummyDerive, verifyPassword } from "./password.ts";
 import { Clock, Config, Crypto, Db } from "./services.ts";
 
 const SESSION_TOKEN_BYTES = 32;
 
-function query<A>(operation: string, run: (db: Effect.Effect.Success<typeof Db>) => Promise<A>) {
+export function query<A>(operation: string, run: (db: Effect.Effect.Success<typeof Db>) => Promise<A>) {
   return Effect.gen(function* () {
     const db = yield* Db;
     return yield* Effect.tryPromise({ try: () => run(db), catch: () => new DatabaseUnavailable() });
@@ -106,6 +106,36 @@ export const AuthenticationLive = Layer.effect(
     const context = yield* Effect.context<Db | Crypto | Clock>();
     return Authentication.of({
       session: (token) => findStaffBySession(Redacted.value(token)).pipe(Effect.provide(context)),
+    });
+  }),
+);
+
+export const AdminAuthenticationLive = Layer.effect(
+  AdminAuthentication,
+  Effect.gen(function* () {
+    const context = yield* Effect.context<Db | Crypto | Clock>();
+    return AdminAuthentication.of({
+      session: (token) =>
+        findStaffBySession(Redacted.value(token)).pipe(
+          Effect.filterOrFail((staff) => staff.role === "ADMIN", () => new Forbidden()),
+          Effect.provide(context),
+        ),
+    });
+  }),
+);
+
+export const BootstrapAuthenticationLive = Layer.effect(
+  BootstrapAuthentication,
+  Effect.gen(function* () {
+    const context = yield* Effect.context<Config | Crypto>();
+    return BootstrapAuthentication.of({
+      bearer: () =>
+        Effect.gen(function* () {
+          const expected = (yield* Config).bootstrapToken;
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const matches = yield* secretsEqual(request.headers["authorization"] ?? "", `Bearer ${expected}`);
+          if (expected === "" || !matches) return yield* new Unauthorized();
+        }).pipe(Effect.provide(context)),
     });
   }),
 );

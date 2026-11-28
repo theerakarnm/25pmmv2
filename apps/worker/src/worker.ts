@@ -1,7 +1,8 @@
 import { HttpApiBuilder, HttpServer } from "@effect/platform";
 import { Layer } from "effect";
 import { Api } from "./api.ts";
-import { AuthGroupLive, AuthenticationLive } from "./auth.ts";
+import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAuthenticationLive } from "./auth.ts";
+import { OrganizationsGroupLive, SettingsGroupLive } from "./settings.ts";
 import {
   BucketUnwired,
   ClockLive,
@@ -9,19 +10,24 @@ import {
   CryptoLive,
   DbLive,
   DispatchQueueUnwired,
+  LineClient,
   LineClientUnwired,
 } from "./services.ts";
 
 type WebHandler = (request: Request) => Promise<Response>;
 
-const servicesLayer = (env: Env) =>
-  Layer.mergeAll(DbLive(env.DB), ClockLive, ConfigLive, CryptoLive, BucketUnwired, DispatchQueueUnwired, LineClientUnwired);
+const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>) =>
+  Layer.mergeAll(DbLive(env.DB), ClockLive, ConfigLive(env), CryptoLive, BucketUnwired, DispatchQueueUnwired, lineClient);
 
-export function makeHandler(env: Env): WebHandler {
+export function makeHandler(env: Env, lineClient: Layer.Layer<LineClient> = LineClientUnwired): WebHandler {
   const apiLayer = HttpApiBuilder.api(Api).pipe(
     Layer.provide(AuthGroupLive),
+    Layer.provide(OrganizationsGroupLive),
+    Layer.provide(SettingsGroupLive),
     Layer.provide(AuthenticationLive),
-    Layer.provide(servicesLayer(env)),
+    Layer.provide(AdminAuthenticationLive),
+    Layer.provide(BootstrapAuthenticationLive),
+    Layer.provide(servicesLayer(env, lineClient)),
   );
   return HttpApiBuilder.toWebHandler(Layer.mergeAll(apiLayer, HttpServer.layerContext)).handler;
 }

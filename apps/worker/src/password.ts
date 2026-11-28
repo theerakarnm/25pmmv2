@@ -28,7 +28,7 @@ export function parsePasswordHash(stored: string): Option.Option<PasswordHash> {
   return Option.some({ iterations, salt: salt.value, hash: hash.value });
 }
 
-function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
+export function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
   let difference = 0;
   for (let index = 0; index < left.length; index += 1) difference |= (left[index] ?? 0) ^ (right[index] ?? 0);
@@ -48,5 +48,14 @@ export function spendDummyDerive(password: string) {
   return Effect.gen(function* () {
     const crypto = yield* Crypto;
     yield* crypto.pbkdf2Sha256(password, crypto.randomBytes(SALT_BYTES), PBKDF2_ITERATIONS, HASH_BYTES);
+  });
+}
+
+/** Compares SHA-256 digests so both sides have the same length and the comparison time does not depend on where they differ. */
+export function secretsEqual(left: string, right: string) {
+  return Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const encoder = new TextEncoder();
+    return constantTimeEqual(encoder.encode(yield* crypto.sha256Hex(left)), encoder.encode(yield* crypto.sha256Hex(right)));
   });
 }
