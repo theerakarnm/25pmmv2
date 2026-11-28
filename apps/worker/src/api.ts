@@ -1,6 +1,6 @@
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "@effect/platform";
 import { Context, Schema } from "effect";
-import { staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
+import { patientStatuses, staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
 import {
   CannotChangeSelf,
   ChannelIdTaken,
@@ -9,7 +9,11 @@ import {
   Forbidden,
   InvalidInviteToken,
   LastAdmin,
+  InvalidWebhookBody,
   LineUnavailable,
+  PayloadTooLarge,
+  PatientNotFound,
+  QueueUnavailable,
   StaffAlreadyActive,
   StaffNotFound,
   Unauthorized,
@@ -105,6 +109,56 @@ export const SettingsResponse = Schema.Struct({
   lineBasicId: Schema.NullOr(Schema.String),
   lineTokenRejected: Schema.Boolean,
   webhookUrl: Schema.String,
+});
+
+export const EventMessage = Schema.Struct({ organizationId: Schema.String, lineEventId: Schema.String });
+export type EventMessage = Schema.Schema.Type<typeof EventMessage>;
+
+const PATIENT_SEARCH_MAX_LENGTH = 100;
+const PATIENT_NAME_MAX_LENGTH = 100;
+const PAGE_MAX = 100_000;
+const PAGE_SIZE_MAX = 100;
+
+export const patientFilters = ["all", "active", "blocked", "noRealName"] as const;
+export type PatientFilter = (typeof patientFilters)[number];
+
+const boundedInt = (field: string, min: number, max: number) =>
+  Schema.NumberFromString.pipe(Schema.int(invalid(field)), Schema.between(min, max, invalid(field))).annotations(invalid(field));
+
+export const PatientsQuery = Schema.Struct({
+  search: Schema.optional(Schema.Trim.pipe(Schema.maxLength(PATIENT_SEARCH_MAX_LENGTH, invalid("search"))).annotations(invalid("search"))),
+  filter: Schema.optionalWith(Schema.Literal(...patientFilters).annotations(invalid("filter")), { default: () => "all" }),
+  page: Schema.optionalWith(boundedInt("page", 1, PAGE_MAX), { default: () => 1 }),
+  pageSize: Schema.optionalWith(boundedInt("pageSize", 1, PAGE_SIZE_MAX), { default: () => 20 }),
+}).annotations(invalid("query"));
+
+const CustomName = Schema.NullOr(Schema.Trim.pipe(Schema.maxLength(PATIENT_NAME_MAX_LENGTH, invalid("customName"))).annotations(invalid("customName")));
+
+/** An empty name clears the real name, so the stored value is never an empty string. */
+export const UpdatePatientPayload = Schema.Struct({
+  customName: Schema.transform(CustomName, Schema.NullOr(Schema.String), {
+    strict: true,
+    decode: (name) => (name === "" ? null : name),
+    encode: (name) => name,
+  }),
+}).annotations(invalid("body"));
+
+const PatientIdPath = Schema.Struct({ id: Schema.String });
+
+export const PatientListItem = Schema.Struct({
+  id: Schema.String,
+  displayName: Schema.String,
+  pictureUrl: Schema.NullOr(Schema.String),
+  customName: Schema.NullOr(Schema.String),
+  status: Schema.Literal(...patientStatuses),
+});
+
+export const PatientsResponse = Schema.Struct({
+  patients: Schema.Array(PatientListItem),
+  total: Schema.Number,
+  page: Schema.Number,
+  pageSize: Schema.Number,
+  counts: Schema.Struct({ all: Schema.Number, active: Schema.Number, blocked: Schema.Number, noRealName: Schema.Number }),
 });
 
 export const MeResponse = Schema.Struct({
@@ -235,4 +289,34 @@ export class InvitesGroup extends HttpApiGroup.make("invites").add(
     .addError(DatabaseUnavailable),
 ) {}
 
-export class Api extends HttpApi.make("25pmm").add(AuthGroup).add(OrganizationsGroup).add(SettingsGroup).add(StaffGroup).add(InvitesGroup) {}
+export class PatientsGroup extends HttpApiGroup.make("patients")
+  .add(HttpApiEndpoint.get("list", "/patients").setUrlParams(PatientsQuery).addSuccess(PatientsResponse).addError(DatabaseUnavailable))
+  .add(
+    HttpApiEndpoint.patch("updateName", "/patients/:id")
+      .setPath(PatientIdPath)
+      .setPayload(UpdatePatientPayload)
+      .addSuccess(PatientListItem)
+      .addError(PatientNotFound)
+      .addError(DatabaseUnavailable),
+  )
+  .middleware(Authentication) {}
+
+/** No payload schema: the handler reads the raw bytes itself, because the signature covers them. */
+export class LineWebhookGroup extends HttpApiGroup.make("lineWebhook").add(
+  HttpApiEndpoint.post("receive", "/line/webhook")
+    .addSuccess(Schema.Void, { status: 200 })
+    .addError(Unauthorized)
+    .addError(PayloadTooLarge)
+    .addError(InvalidWebhookBody)
+    .addError(QueueUnavailable)
+    .addError(DatabaseUnavailable),
+) {}
+
+export class Api extends HttpApi.make("25pmm")
+  .add(AuthGroup)
+  .add(OrganizationsGroup)
+  .add(SettingsGroup)
+  .add(StaffGroup)
+  .add(InvitesGroup)
+  .add(PatientsGroup)
+  .add(LineWebhookGroup) {}

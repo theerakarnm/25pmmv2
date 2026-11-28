@@ -21,6 +21,18 @@ const encryptionKey = Effect.gen(function* () {
   return yield* Effect.die(new Error("ENCRYPTION_KEY is missing or malformed"));
 });
 
+/** Dies, never fails: a ciphertext that does not open means the key or the row is broken, not that the caller erred. */
+export function decryptChannel(column: ChannelColumn, organizationId: string, keyVersion: number, stored: string) {
+  return Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const key = yield* encryptionKey;
+    const opened = yield* crypto.decrypt(key, stored, aad(column, organizationId, keyVersion));
+    if (Option.isSome(opened)) return opened.value;
+    yield* Effect.logError(`stored ${column} failed to decrypt`).pipe(Effect.annotateLogs({ organizationId }));
+    return yield* Effect.die(new Error(`stored ${column} failed to decrypt`));
+  });
+}
+
 function encryptChannel(organizationId: string, secret: Redacted.Redacted<string>, token: Redacted.Redacted<string>) {
   return Effect.gen(function* () {
     const crypto = yield* Crypto;
@@ -83,8 +95,6 @@ export const SettingsGroupLive = HttpApiBuilder.group(Api, "settings", (handlers
     .handle("revealSecret", () =>
       Effect.gen(function* () {
         const { organizationId } = yield* CurrentStaff;
-        const crypto = yield* Crypto;
-        const key = yield* encryptionKey;
         const rows = yield* query("revealSecret", (db) =>
           db
             .select({ secret: organizations.lineChannelSecret, keyVersion: organizations.keyVersion })
@@ -94,12 +104,8 @@ export const SettingsGroupLive = HttpApiBuilder.group(Api, "settings", (handlers
         );
         const stored = rows[0];
         if (stored === undefined) return yield* Effect.die(new Error("organization row is missing"));
-        const channelSecret = yield* crypto.decrypt(key, stored.secret, aad("line_channel_secret", organizationId, stored.keyVersion));
-        if (Option.isNone(channelSecret)) {
-          yield* Effect.logError("stored channel secret failed to decrypt").pipe(Effect.annotateLogs({ organizationId }));
-          return yield* Effect.die(new Error("stored channel secret failed to decrypt"));
-        }
-        return HttpServerResponse.unsafeJson({ channelSecret: channelSecret.value }, { headers: { "cache-control": "no-store" } });
+        const channelSecret = yield* decryptChannel("line_channel_secret", organizationId, stored.keyVersion, stored.secret);
+        return HttpServerResponse.unsafeJson({ channelSecret }, { headers: { "cache-control": "no-store" } });
       }),
     )
     .handle("update", ({ payload }) =>
@@ -128,6 +134,7 @@ export const SettingsGroupLive = HttpApiBuilder.group(Api, "settings", (handlers
               lineChannelId: payload.lineChannelId,
               ...encrypted,
               lineBasicId: check._tag === "Accepted" ? check.basicId : null,
+              lineBotUserId: check._tag === "Accepted" ? check.botUserId : null,
               lineTokenRejected: check._tag === "Accepted" ? 0 : 1,
             })
             .where(
@@ -139,6 +146,14 @@ export const SettingsGroupLive = HttpApiBuilder.group(Api, "settings", (handlers
                     .from(organizations)
                     .where(and(eq(organizations.lineChannelId, payload.lineChannelId), ne(organizations.id, organizationId))),
                 ),
+                check._tag === "Accepted"
+                  ? notExists(
+                      db
+                        .select({ one: sql`1` })
+                        .from(organizations)
+                        .where(and(eq(organizations.lineBotUserId, check.botUserId), ne(organizations.id, organizationId))),
+                    )
+                  : undefined,
               ),
             )
             .returning(),

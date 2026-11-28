@@ -12,17 +12,18 @@ const TOKEN_A = "fake-token-a";
 const SECRET_B = "fake-secret-b";
 const TOKEN_B = "fake-token-b";
 
-type LineOutcome = { kind: "accepted"; basicId: string } | { kind: "rejected" } | { kind: "unavailable" };
+type LineOutcome = { kind: "accepted"; basicId: string; botUserId: string } | { kind: "rejected" } | { kind: "unavailable" };
 
-let outcome: LineOutcome = { kind: "accepted", basicId: "@basic-a" };
+let outcome: LineOutcome = { kind: "accepted", basicId: "@basic-a", botUserId: "U-bot-a" };
 let checkedTokens: string[] = [];
 
 const fakeLine = Layer.succeed(LineClient, {
   push: () => Effect.die(new Error("push is not used")),
+  getProfile: () => Effect.die(new Error("getProfile is not used")),
   verifyToken: (token) => {
     checkedTokens.push(Redacted.value(token));
     if (outcome.kind === "unavailable") return Effect.fail(new LineUnavailable());
-    return Effect.succeed(outcome.kind === "accepted" ? { _tag: "Accepted", basicId: outcome.basicId } : { _tag: "Rejected" });
+    return Effect.succeed(outcome.kind === "accepted" ? { _tag: "Accepted", basicId: outcome.basicId, botUserId: outcome.botUserId } : { _tag: "Rejected" });
   },
 });
 
@@ -63,6 +64,7 @@ type OrgRow = {
   key_version: number;
   timezone: string;
   line_basic_id: string | null;
+  line_bot_user_id: string | null;
   line_token_rejected: number;
 };
 
@@ -101,7 +103,7 @@ let orgB: OrgRow;
 
 beforeEach(async () => {
   for (const table of ["sessions", "staff_users", "organizations"]) await exec(`DELETE FROM ${table}`);
-  outcome = { kind: "accepted", basicId: "@basic-a" };
+  outcome = { kind: "accepted", basicId: "@basic-a", botUserId: "U-bot-a" };
   checkedTokens = [];
   expect((await call("POST", "/organizations", { bearer: BOOTSTRAP_TOKEN, body: clinicA })).status).toBe(201);
   expect((await call("POST", "/organizations", { bearer: BOOTSTRAP_TOKEN, body: clinicB })).status).toBe(201);
@@ -321,6 +323,25 @@ describe("PUT /settings/line", () => {
     expect(row.line_channel_token).not.toBe(before.line_channel_token);
     const reveal = await call("POST", "/settings/reveal-secret", { cookie: adminA });
     expect(await reveal.json()).toEqual({ channelSecret: "fake-secret-a2" });
+  });
+
+  test("stores the bot user id from LINE, and clears it when the token is rejected", async () => {
+    await call("PUT", "/settings/line", { cookie: adminA, body: replacement });
+    expect(await orgByChannel("chan-a2")).toMatchObject({ line_bot_user_id: "U-bot-a" });
+
+    outcome = { kind: "rejected" };
+    await call("PUT", "/settings/line", { cookie: adminA, body: replacement });
+    expect(await orgByChannel("chan-a2")).toMatchObject({ line_bot_user_id: null });
+  });
+
+  test("answers 409 and changes nothing when another clinic holds the bot user id", async () => {
+    await exec("UPDATE organizations SET line_bot_user_id = 'U-bot-a' WHERE id = ?", orgB.id);
+    const beforeA = await orgByChannel("chan-a");
+
+    const response = await call("PUT", "/settings/line", { cookie: adminA, body: replacement });
+
+    expect(response.status).toBe(409);
+    expect(await orgByChannel("chan-a")).toEqual(beforeA);
   });
 
   test("a rejected token is still stored, flags the clinic, clears the basic id and answers 200", async () => {

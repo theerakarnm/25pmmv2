@@ -28,3 +28,14 @@ export class LastAdmin extends Schema.TaggedError<LastAdmin>()("LastAdmin", {}, 
 export class EmailTaken extends Schema.TaggedError<EmailTaken>()("EmailTaken", {}, HttpApiSchema.annotations({ status: 409 })) {}
 
 export class LineUnavailable extends Schema.TaggedError<LineUnavailable>()("LineUnavailable", {}, HttpApiSchema.annotations({ status: 503 })) {}
+
+/** The events queue refused the batch; rows stay stored, so a LINE redelivery enqueues them again. */
+export class QueueUnavailable extends Schema.TaggedError<QueueUnavailable>()("QueueUnavailable", {}, HttpApiSchema.annotations({ status: 503 })) {}
+
+export class PatientNotFound extends Schema.TaggedError<PatientNotFound>()("PatientNotFound", {}, HttpApiSchema.annotations({ status: 404 })) {}
+
+/** LINE documents no cap on events per delivery, so the bound is on the raw bytes instead. */
+export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()("PayloadTooLarge", {}, HttpApiSchema.annotations({ status: 413 })) {}
+
+/** Only after the signature verified: the sender is LINE, so a shape we cannot read is not an authentication failure. */
+export class InvalidWebhookBody extends Schema.TaggedError<InvalidWebhookBody>()("InvalidWebhookBody", {}, HttpApiSchema.annotations({ status: 400 })) {}

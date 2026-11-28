@@ -1,8 +1,9 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { Context, Effect, Layer, Option, type Redacted } from "effect";
+import type { EventMessage } from "./api.ts";
 import * as schema from "@25pmm/db/schema";
 import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
-import type { LineUnavailable } from "./errors.ts";
+import { QueueUnavailable, type LineUnavailable } from "./errors.ts";
 
 declare global {
   // Secrets are absent from the generated Env type, so they are declared here by name only.
@@ -55,6 +56,8 @@ export class Crypto extends Context.Tag("25pmm/Crypto")<
     readonly pbkdf2Sha256: (password: string, salt: Uint8Array, iterations: number, byteLength: number) => Effect.Effect<Uint8Array>;
     readonly encrypt: (key: Uint8Array, plaintext: string, aad: string) => Effect.Effect<string>;
     readonly decrypt: (key: Uint8Array, stored: string, aad: string) => Effect.Effect<Option.Option<string>>;
+    /** False for a wrong signature and for text that is not a base64 SHA-256 digest. */
+    readonly hmacSha256Verify: (secret: string, signatureBase64: string, body: ArrayBuffer) => Effect.Effect<boolean>;
   }
 >() {}
 
@@ -62,6 +65,8 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 const importAesKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]);
+
+const BASE64_SHA256_DIGEST = /^[A-Za-z0-9+/]{43}=$/;
 
 const toHex = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
@@ -106,6 +111,13 @@ export const CryptoLive = Layer.succeed(Crypto, {
         return Option.none();
       }
     }),
+  hmacSha256Verify: (secret, signatureBase64, body) =>
+    Effect.promise(async () => {
+      if (!BASE64_SHA256_DIGEST.test(signatureBase64)) return false;
+      const signature = Uint8Array.from(atob(signatureBase64), (char) => char.charCodeAt(0));
+      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+      return crypto.subtle.verify("HMAC", key, signature, body);
+    }),
 });
 
 export class Bucket extends Context.Tag("25pmm/Bucket")<
@@ -126,18 +138,36 @@ export const DispatchQueueUnwired = Layer.succeed(DispatchQueue, {
   sendBatch: () => Effect.die(new Error("DispatchQueue is not wired yet")),
 });
 
+export class EventsQueue extends Context.Tag("25pmm/EventsQueue")<
+  EventsQueue,
+  { readonly sendBatch: (messages: readonly EventMessage[]) => Effect.Effect<void, QueueUnavailable> }
+>() {}
+
+export const EventsQueueLive = (queue: Queue) =>
+  Layer.succeed(EventsQueue, {
+    sendBatch: (messages) =>
+      Effect.tryPromise({ try: () => queue.sendBatch(messages.map((body) => ({ body }))), catch: () => new QueueUnavailable() }),
+  });
+
 /** Rejected means LINE answered and refused the token; an unreachable LINE is the LineUnavailable failure. */
-export type CredentialCheck = { readonly _tag: "Accepted"; readonly basicId: string } | { readonly _tag: "Rejected" };
+export type CredentialCheck =
+  | { readonly _tag: "Accepted"; readonly basicId: string; readonly botUserId: string }
+  | { readonly _tag: "Rejected" };
+
+export type LineProfile = { readonly displayName: string; readonly pictureUrl: string | null };
 
 export class LineClient extends Context.Tag("25pmm/LineClient")<
   LineClient,
   {
     readonly push: (jobId: string) => Effect.Effect<void>;
     readonly verifyToken: (token: Redacted.Redacted<string>) => Effect.Effect<CredentialCheck, LineUnavailable>;
+    /** None means LINE refused: the user is unknown or blocked, or the token was rejected. */
+    readonly getProfile: (token: Redacted.Redacted<string>, lineUserId: string) => Effect.Effect<Option.Option<LineProfile>, LineUnavailable>;
   }
 >() {}
 
 export const LineClientUnwired = Layer.succeed(LineClient, {
   push: () => Effect.die(new Error("LineClient is not wired yet")),
   verifyToken: () => Effect.die(new Error("LineClient is not wired yet")),
+  getProfile: () => Effect.die(new Error("LineClient is not wired yet")),
 });

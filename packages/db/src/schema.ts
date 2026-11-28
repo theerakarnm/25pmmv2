@@ -1,4 +1,4 @@
-import { check, index, integer, sqliteTable, text, unique } from "drizzle-orm/sqlite-core";
+import { check, index, integer, sqliteTable, text, unique, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 export const timezones = ["Asia/Bangkok", "Asia/Singapore", "Asia/Tokyo"] as const;
@@ -34,10 +34,11 @@ export const organizations = sqliteTable(
     keyVersion: integer("key_version").notNull(),
     timezone: text("timezone", { enum: timezones }).notNull().default("Asia/Bangkok"),
     lineBasicId: text("line_basic_id"),
+    lineBotUserId: text("line_bot_user_id"),
     lineTokenRejected: integer("line_token_rejected").notNull().default(0),
     createdAt: integer("created_at").notNull(),
   },
-  () => [oneOf("organizations_timezone_check", "timezone", timezones)],
+  (table) => [oneOf("organizations_timezone_check", "timezone", timezones), uniqueIndex("organizations_line_bot_user_id_unique").on(table.lineBotUserId)],
 );
 
 export const staffUsers = sqliteTable(
@@ -190,8 +191,14 @@ export const webhookEvents = sqliteTable(
     lineEventId: text("line_event_id").notNull(),
     eventType: text("event_type").notNull(),
     receivedAt: integer("received_at").notNull(),
+    lineUserId: text("line_user_id"),
+    occurredAt: integer("occurred_at"),
+    processedAt: integer("processed_at"),
   },
-  (table) => [unique().on(table.organizationId, table.lineEventId)],
+  (table) => [
+    unique().on(table.organizationId, table.lineEventId),
+    index("webhook_events_org_line_user_occurred_at_idx").on(table.organizationId, table.lineUserId, table.occurredAt),
+  ],
 );
 
 export const auditLogs = sqliteTable("audit_logs", {
