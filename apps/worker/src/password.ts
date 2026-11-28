@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect";
-import { decodeBase64Url } from "./base64url.ts";
+import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
 import { Crypto } from "./services.ts";
 
 export const PBKDF2_ITERATIONS = 100_000;
@@ -33,6 +33,16 @@ export function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean 
   let difference = 0;
   for (let index = 0; index < left.length; index += 1) difference |= (left[index] ?? 0) ^ (right[index] ?? 0);
   return difference === 0;
+}
+
+/** Writes the format parsePasswordHash reads. */
+export function hashPassword(password: string) {
+  return Effect.gen(function* () {
+    const crypto = yield* Crypto;
+    const salt = crypto.randomBytes(SALT_BYTES);
+    const hash = yield* crypto.pbkdf2Sha256(password, salt, PBKDF2_ITERATIONS, HASH_BYTES);
+    return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${encodeBase64Url(salt)}$${encodeBase64Url(hash)}`;
+  });
 }
 
 export function verifyPassword(password: string, stored: PasswordHash) {

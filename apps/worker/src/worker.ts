@@ -3,6 +3,7 @@ import { Layer } from "effect";
 import { Api } from "./api.ts";
 import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAuthenticationLive } from "./auth.ts";
 import { OrganizationsGroupLive, SettingsGroupLive } from "./settings.ts";
+import { InvitesGroupLive, StaffGroupLive } from "./staff.ts";
 import {
   BucketUnwired,
   ClockLive,
@@ -24,6 +25,8 @@ export function makeHandler(env: Env, lineClient: Layer.Layer<LineClient> = Line
     Layer.provide(AuthGroupLive),
     Layer.provide(OrganizationsGroupLive),
     Layer.provide(SettingsGroupLive),
+    Layer.provide(StaffGroupLive),
+    Layer.provide(InvitesGroupLive),
     Layer.provide(AuthenticationLive),
     Layer.provide(AdminAuthenticationLive),
     Layer.provide(BootstrapAuthenticationLive),

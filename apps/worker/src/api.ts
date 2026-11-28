@@ -1,7 +1,19 @@
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, HttpApiMiddleware, HttpApiSchema, HttpApiSecurity } from "@effect/platform";
 import { Context, Schema } from "effect";
-import { staffRoles, timezones } from "@25pmm/db/schema";
-import { ChannelIdTaken, DatabaseUnavailable, Forbidden, LineUnavailable, Unauthorized } from "./errors.ts";
+import { staffRoles, staffStatuses, timezones } from "@25pmm/db/schema";
+import {
+  CannotChangeSelf,
+  ChannelIdTaken,
+  DatabaseUnavailable,
+  EmailTaken,
+  Forbidden,
+  InvalidInviteToken,
+  LastAdmin,
+  LineUnavailable,
+  StaffAlreadyActive,
+  StaffNotFound,
+  Unauthorized,
+} from "./errors.ts";
 
 export const SESSION_COOKIE = "__Host-sid";
 
@@ -48,6 +60,43 @@ export const ReplaceLinePayload = Schema.Struct({
   lineChannelSecret: ChannelSecret,
   lineChannelToken: ChannelToken,
 }).annotations(invalid("body"));
+
+const STAFF_NAME_MAX_LENGTH = 100;
+const EMAIL_MAX_LENGTH = 254;
+
+// Each check carries the fixed message because a nested failure otherwise reports the rejected value.
+const StaffName = Schema.Trim.pipe(Schema.minLength(1, invalid("name")), Schema.maxLength(STAFF_NAME_MAX_LENGTH, invalid("name"))).annotations(invalid("name"));
+const StaffRole = Schema.Union(Schema.Literal("ADMIN").annotations(invalid("role")), Schema.Literal("STAFF").annotations(invalid("role"))).annotations(invalid("role"));
+// Stored exactly as sent: sign-in matches exactly, so folding case here would split accounts.
+const StaffEmail = Schema.String.pipe(Schema.pattern(/^[^\s@]+@[^\s@]+$/, invalid("email")), Schema.maxLength(EMAIL_MAX_LENGTH, invalid("email"))).annotations(invalid("email"));
+
+export const InviteStaffPayload = Schema.Struct({ email: StaffEmail, name: StaffName, role: StaffRole }).annotations(invalid("body"));
+
+const INVITE_TOKEN_LENGTH = 43;
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
+
+const InviteToken = Schema.String.pipe(
+  Schema.length(INVITE_TOKEN_LENGTH, invalid("token")),
+  Schema.pattern(/^[A-Za-z0-9_-]+$/, invalid("token")),
+).annotations(invalid("token"));
+const NewPassword = Schema.Redacted(
+  Schema.String.pipe(Schema.minLength(PASSWORD_MIN_LENGTH, invalid("password")), Schema.maxLength(PASSWORD_MAX_LENGTH, invalid("password"))).annotations(invalid("password")),
+);
+
+export const ChangeRolePayload = Schema.Struct({ role: StaffRole }).annotations(invalid("body"));
+
+const StaffIdPath = Schema.Struct({ id: Schema.String });
+
+export const SetPasswordPayload = Schema.Struct({ token: InviteToken, password: NewPassword }).annotations(invalid("body"));
+
+export const StaffListItem = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  name: Schema.String,
+  role: Schema.Literal(...staffRoles),
+  status: Schema.Literal(...staffStatuses),
+});
 
 export const SettingsResponse = Schema.Struct({
   name: Schema.String,
@@ -140,4 +189,50 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
   )
   .middleware(AdminAuthentication) {}
 
-export class Api extends HttpApi.make("25pmm").add(AuthGroup).add(OrganizationsGroup).add(SettingsGroup) {}
+export class StaffGroup extends HttpApiGroup.make("staff")
+  .add(
+    HttpApiEndpoint.post("invite", "/staff")
+      .setPayload(InviteStaffPayload)
+      .addSuccess(Schema.Struct({ id: Schema.String, setPasswordPath: Schema.String }), { status: 201 })
+      .addError(EmailTaken)
+      .addError(DatabaseUnavailable),
+  )
+  .add(HttpApiEndpoint.get("list", "/staff").addSuccess(Schema.Array(StaffListItem)).addError(DatabaseUnavailable))
+  .add(
+    HttpApiEndpoint.post("resend", "/staff/:id/resend")
+      .setPath(StaffIdPath)
+      .addSuccess(Schema.Struct({ setPasswordPath: Schema.String }))
+      .addError(StaffNotFound)
+      .addError(StaffAlreadyActive)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.del("remove", "/staff/:id")
+      .setPath(StaffIdPath)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(StaffNotFound)
+      .addError(CannotChangeSelf)
+      .addError(LastAdmin)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.patch("changeRole", "/staff/:id")
+      .setPath(StaffIdPath)
+      .setPayload(ChangeRolePayload)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(StaffNotFound)
+      .addError(CannotChangeSelf)
+      .addError(LastAdmin)
+      .addError(DatabaseUnavailable),
+  )
+  .middleware(AdminAuthentication) {}
+
+export class InvitesGroup extends HttpApiGroup.make("invites").add(
+  HttpApiEndpoint.post("setPassword", "/staff/set-password")
+    .setPayload(SetPasswordPayload)
+    .addSuccess(HttpApiSchema.NoContent)
+    .addError(InvalidInviteToken)
+    .addError(DatabaseUnavailable),
+) {}
+
+export class Api extends HttpApi.make("25pmm").add(AuthGroup).add(OrganizationsGroup).add(SettingsGroup).add(StaffGroup).add(InvitesGroup) {}

@@ -52,6 +52,7 @@ export const staffUsers = sqliteTable(
     name: text("name").notNull(),
     role: text("role", { enum: staffRoles }).notNull(),
     status: text("status", { enum: staffStatuses }).notNull(),
+    inviteTokenHash: text("invite_token_hash").unique(),
     inviteExpiry: integer("invite_expiry"),
     lastSignIn: integer("last_sign_in"),
     createdAt: integer("created_at").notNull(),
