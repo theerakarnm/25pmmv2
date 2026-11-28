@@ -1,6 +1,7 @@
 import { HttpApiBuilder, HttpServer } from "@effect/platform";
 import { Effect, Layer } from "effect";
 import { Api } from "./api.ts";
+import { ApplyGroupLive } from "./apply.ts";
 import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAuthenticationLive } from "./auth.ts";
 import { consumeEventMessage } from "./line-events.ts";
 import { LineWebhookGroupLive } from "./line-webhook.ts";
@@ -12,6 +13,7 @@ import { InvitesGroupLive, StaffGroupLive } from "./staff.ts";
 import {
   Bucket,
   BucketLive,
+  Clock,
   ClockLive,
   ConfigLive,
   CryptoLive,
@@ -24,13 +26,14 @@ import {
 
 type WebHandler = (request: Request) => Promise<Response>;
 
-const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>, bucket: Layer.Layer<Bucket>) =>
-  Layer.mergeAll(DbLive(env.DB), ClockLive, ConfigLive(env), CryptoLive, bucket, DispatchQueueUnwired, EventsQueueLive(env.EVENTS_QUEUE), lineClient);
+const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>, bucket: Layer.Layer<Bucket>, clock: Layer.Layer<Clock> = ClockLive) =>
+  Layer.mergeAll(DbLive(env.DB), clock, ConfigLive(env), CryptoLive, bucket, DispatchQueueUnwired, EventsQueueLive(env.EVENTS_QUEUE), lineClient);
 
 export function makeHandler(
   env: Env,
   lineClient: Layer.Layer<LineClient> = LineClientUnwired,
   bucket: Layer.Layer<Bucket> = BucketLive(env.BUCKET),
+  clock: Layer.Layer<Clock> = ClockLive,
 ): WebHandler {
   const apiLayer = HttpApiBuilder.api(Api).pipe(
     Layer.provide(AuthGroupLive),
@@ -40,12 +43,13 @@ export function makeHandler(
     Layer.provide(InvitesGroupLive),
     Layer.provide(PatientsGroupLive),
     Layer.provide(ProtocolsGroupLive),
+    Layer.provide(ApplyGroupLive),
     Layer.provide(UploadsGroupLive),
     Layer.provide(LineWebhookGroupLive),
     Layer.provide(AuthenticationLive),
     Layer.provide(AdminAuthenticationLive),
     Layer.provide(BootstrapAuthenticationLive),
-    Layer.provide(servicesLayer(env, lineClient, bucket)),
+    Layer.provide(servicesLayer(env, lineClient, bucket, clock)),
   );
   return HttpApiBuilder.toWebHandler(Layer.mergeAll(apiLayer, HttpServer.layerContext)).handler;
 }

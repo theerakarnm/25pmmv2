@@ -71,3 +71,23 @@ export class UnsupportedMediaType extends Schema.TaggedError<UnsupportedMediaTyp
 export class InvalidUpload extends Schema.TaggedError<InvalidUpload>()("InvalidUpload", {}, HttpApiSchema.annotations({ status: 400 })) {}
 
 export class StorageUnavailable extends Schema.TaggedError<StorageUnavailable>()("StorageUnavailable", {}, HttpApiSchema.annotations({ status: 503 })) {}
+
+/** A preview or application would create more jobs than one apply can store. */
+export class TooManySends extends Schema.TaggedError<TooManySends>()("TooManySends", {}, HttpApiSchema.annotations({ status: 422 })) {}
+
+/** Confirming an application that would create no job. */
+export class NothingToSend extends Schema.TaggedError<NothingToSend>()("NothingToSend", {}, HttpApiSchema.annotations({ status: 422 })) {}
+
+/** The protocol was edited or archived after the sends were expanded, so the caller must preview again. */
+export class ProtocolChanged extends Schema.TaggedError<ProtocolChanged>()("ProtocolChanged", {}, HttpApiSchema.annotations({ status: 409 })) {}
+
+export class ApplicationNotFound extends Schema.TaggedError<ApplicationNotFound>()("ApplicationNotFound", {}, HttpApiSchema.annotations({ status: 404 })) {}
+
+/** A removed application accepts no further edit or remove. */
+export class ApplicationCancelled extends Schema.TaggedError<ApplicationCancelled>()("ApplicationCancelled", {}, HttpApiSchema.annotations({ status: 409 })) {}
+
+/** Another write moved the expiry or the protocol's messages after this request read them, so the caller must reload. */
+export class ApplicationChanged extends Schema.TaggedError<ApplicationChanged>()("ApplicationChanged", {}, HttpApiSchema.annotations({ status: 409 })) {}
+
+/** The range depends on the stored application, so the message is fixed and never repeats the input. */
+export class InvalidExpiry extends Schema.TaggedError<InvalidExpiry>()("InvalidExpiry", {}, HttpApiSchema.annotations({ status: 400 })) {}

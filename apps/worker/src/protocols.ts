@@ -1,9 +1,9 @@
 import { HttpApiBuilder } from "@effect/platform";
 import { and, desc, eq, exists, isNull, or, sql } from "drizzle-orm";
 import { Effect, Option } from "effect";
-import { InvalidScheduleError, parseScheduleDetail, type StoredScheduleDetail } from "@25pmm/core/schedule";
+import { InvalidScheduleError, parseScheduleDetail, type ScheduleRule, type StoredScheduleDetail } from "@25pmm/core/schedule";
 import { protocolDetails, protocols } from "@25pmm/db/schema";
-import { Api, CurrentStaff, type ProtocolMessageInput } from "./api.ts";
+import { Api, CurrentStaff, type ProtocolMessageInput, type ScheduleInput } from "./api.ts";
 import { query } from "./auth.ts";
 import { InvalidProtocol, ProtocolNotFound, StorageUnavailable, type invalidProtocolReasons } from "./errors.ts";
 import { Bucket, Clock, Crypto, Db } from "./services.ts";
@@ -41,7 +41,7 @@ function isUploadKey(key: string, organizationId: string, allowed: readonly Exte
 }
 
 /** ONCE has no end rule, and a day field only means something to the repeat type that reads it. */
-function storedSchedule(message: ProtocolMessageInput): Effect.Effect<StoredScheduleDetail, InvalidProtocol> {
+export function storedSchedule(message: ScheduleInput): Effect.Effect<StoredScheduleDetail, InvalidProtocol> {
   const { repeatType, sendTime } = message;
   if (repeatType === "ONCE") {
     return Effect.succeed({ repeatType, sendTime, dayOfWeek: null, dayOfMonth: null, repeatUntil: "PROTOCOL_EXPIRY", repeatValue: message.repeatValue ?? null });
@@ -57,11 +57,10 @@ function storedSchedule(message: ProtocolMessageInput): Effect.Effect<StoredSche
   });
 }
 
-const checkSchedule = (schedule: StoredScheduleDetail) =>
+export const checkSchedule = (schedule: StoredScheduleDetail): Effect.Effect<ScheduleRule, InvalidProtocol> =>
   Effect.suspend(() => {
     try {
-      parseScheduleDetail(schedule);
-      return Effect.void;
+      return Effect.succeed(parseScheduleDetail(schedule));
     } catch (error) {
       if (error instanceof InvalidScheduleError) return Effect.fail(invalid("schedule_invalid"));
       throw error;
@@ -155,7 +154,7 @@ function validatedMessages(organizationId: string, inputs: readonly ProtocolMess
 
 type Database = Effect.Effect.Success<typeof Db>;
 
-const liveProtocol = (id: string, organizationId: string) => and(eq(protocols.id, id), eq(protocols.organizationId, organizationId), isNull(protocols.archivedAt));
+export const liveProtocol = (id: string, organizationId: string) => and(eq(protocols.id, id), eq(protocols.organizationId, organizationId), isNull(protocols.archivedAt));
 
 /** Every insert is guarded by the live-protocol predicate, so an archive that lands mid-save leaves nothing behind. */
 function insertMessages(db: Database, protocolId: string, organizationId: string, messages: readonly StoredMessage[], newId: () => string) {
@@ -174,7 +173,7 @@ function insertMessages(db: Database, protocolId: string, organizationId: string
   return statements;
 }
 
-const inLiveProtocol = (db: Database, protocolId: string, organizationId: string) =>
+export const inLiveProtocol = (db: Database, protocolId: string, organizationId: string) =>
   exists(db.select({ one: sql`1` }).from(protocols).where(liveProtocol(protocolId, organizationId)));
 
 function liveKeys(db: Database, protocolId: string, organizationId: string) {

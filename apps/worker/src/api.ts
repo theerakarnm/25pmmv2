@@ -11,16 +11,23 @@ import {
   InvalidProtocol,
   InvalidUpload,
   LastAdmin,
+  InvalidExpiry,
   InvalidWebhookBody,
+  ApplicationCancelled,
+  ApplicationChanged,
+  ApplicationNotFound,
   LengthRequired,
   LineUnavailable,
+  NothingToSend,
   PayloadTooLarge,
   PatientNotFound,
+  ProtocolChanged,
   ProtocolNotFound,
   QueueUnavailable,
   StaffAlreadyActive,
   StaffNotFound,
   StorageUnavailable,
+  TooManySends,
   Unauthorized,
   UnsupportedMediaType,
 } from "./errors.ts";
@@ -355,17 +362,25 @@ const RepeatUntil = Schema.Union(
   Schema.Literal("CUSTOM_DATE").annotations(invalid("repeatUntil")),
 ).annotations(invalid("repeatUntil"));
 
-/** Cross-field rules (schedule, media, uploads) run after decoding, in protocols.ts. */
-export const ProtocolMessageInput = Schema.Struct({
-  order: jsonInt("order", 1, ORDER_MAX),
-  messageType: MessageType,
-  content: boundedString("content", CONTENT_MAX_LENGTH),
+const scheduleFields = {
   repeatType: RepeatType,
   sendTime: Schema.String.annotations(invalid("sendTime")),
   dayOfWeek: optionalOrNull("dayOfWeek", Schema.Number.annotations(invalid("dayOfWeek"))),
   dayOfMonth: optionalOrNull("dayOfMonth", Schema.Number.annotations(invalid("dayOfMonth"))),
   repeatUntil: optionalOrNull("repeatUntil", RepeatUntil),
   repeatValue: optionalOrNull("repeatValue", boundedString("repeatValue", PROTOCOL_TEXT_MAX_LENGTH)),
+};
+
+/** The schedule part of a message; the builder overview sends only this. Cross-field rules run after decoding, in protocols.ts. */
+export const ScheduleInput = Schema.Struct(scheduleFields).annotations(invalid("message"));
+export type ScheduleInput = Schema.Schema.Type<typeof ScheduleInput>;
+
+/** Cross-field rules (schedule, media, uploads) run after decoding, in protocols.ts. */
+export const ProtocolMessageInput = Schema.Struct({
+  order: jsonInt("order", 1, ORDER_MAX),
+  messageType: MessageType,
+  content: boundedString("content", CONTENT_MAX_LENGTH),
+  ...scheduleFields,
   previewUrl: optionalOrNull("previewUrl", boundedString("previewUrl", UPLOAD_KEY_MAX_LENGTH)),
   altText: optionalOrNull("altText", boundedString("altText", ALT_TEXT_MAX_LENGTH)),
 }).annotations(invalid("message"));
@@ -467,6 +482,83 @@ export class ProtocolsGroup extends HttpApiGroup.make("protocols")
       .middleware(AdminAuthentication),
   ) {}
 
+export const OverviewPayload = Schema.Struct({
+  expiryDays: jsonInt("expiryDays", 1, EXPIRY_DAYS_MAX),
+  messages: Schema.Array(ScheduleInput).pipe(Schema.minItems(1, invalid("messages")), Schema.maxItems(MESSAGES_MAX, invalid("messages"))).annotations(invalid("messages")),
+}).annotations(invalid("body"));
+
+export const ApplicationPayload = Schema.Struct({
+  patientId: Schema.String.annotations(invalid("patientId")),
+  protocolId: Schema.String.annotations(invalid("protocolId")),
+}).annotations(invalid("body"));
+
+const ApplicationIdPath = Schema.Struct({ id: Schema.String });
+
+export const ExpiryPayload = Schema.Struct({ expiresAt: jsonInt("expiresAt", 0, Number.MAX_SAFE_INTEGER) }).annotations(invalid("body"));
+
+const ApplicationWindow = { appliedAt: Schema.Number, expiresAt: Schema.Number };
+
+export const OverviewResponse = Schema.Struct({
+  ...ApplicationWindow,
+  sends: Schema.Array(Schema.Struct({ scheduledAt: Schema.Number, messageIndex: Schema.Number })),
+});
+
+export const ApplicationPreviewResponse = Schema.Struct({
+  ...ApplicationWindow,
+  sends: Schema.Array(Schema.Struct({ scheduledAt: Schema.Number, messageId: Schema.String })),
+});
+
+export class ApplyGroup extends HttpApiGroup.make("apply")
+  .add(
+    HttpApiEndpoint.post("overview", "/protocols/overview")
+      .setPayload(OverviewPayload)
+      .addSuccess(OverviewResponse)
+      .addError(InvalidProtocol)
+      .addError(TooManySends)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.post("preview", "/applications/preview")
+      .setPayload(ApplicationPayload)
+      .addSuccess(ApplicationPreviewResponse)
+      .addError(PatientNotFound)
+      .addError(ProtocolNotFound)
+      .addError(TooManySends)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.post("confirm", "/applications")
+      .setPayload(ApplicationPayload)
+      .addSuccess(Schema.Struct({ id: Schema.String, jobCount: Schema.Number }), { status: 201 })
+      .addError(PatientNotFound)
+      .addError(ProtocolNotFound)
+      .addError(NothingToSend)
+      .addError(TooManySends)
+      .addError(ProtocolChanged)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.patch("editExpiry", "/applications/:id")
+      .setPath(ApplicationIdPath)
+      .setPayload(ExpiryPayload)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(ApplicationNotFound)
+      .addError(ApplicationCancelled)
+      .addError(InvalidExpiry)
+      .addError(TooManySends)
+      .addError(ApplicationChanged)
+      .addError(DatabaseUnavailable),
+  )
+  .add(
+    HttpApiEndpoint.del("remove", "/applications/:id")
+      .setPath(ApplicationIdPath)
+      .addSuccess(HttpApiSchema.NoContent)
+      .addError(ApplicationNotFound)
+      .addError(ApplicationCancelled)
+      .addError(DatabaseUnavailable),
+  )
+  .middleware(Authentication) {}
+
 export const uploadKinds = ["image", "video", "preview"] as const;
 export type UploadKind = (typeof uploadKinds)[number];
 
@@ -504,5 +596,6 @@ export class Api extends HttpApi.make("25pmm")
   .add(InvitesGroup)
   .add(PatientsGroup)
   .add(ProtocolsGroup)
+  .add(ApplyGroup)
   .add(UploadsGroup)
   .add(LineWebhookGroup) {}
