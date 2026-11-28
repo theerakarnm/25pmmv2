@@ -1,0 +1,20 @@
+{
+  "name": "@25pmm/db",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./schema": "./src/schema.ts"
+  },
+  "scripts": {
+    "generate": "drizzle-kit generate",
+    "migrate:local": "wrangler d1 migrations apply 25pmm --local"
+  },
+  "dependencies": {
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@25pmm/core": "workspace:*",
+    "drizzle-kit": "0.31.11",
+    "wrangler": "4.169.0"
+  }
+}
