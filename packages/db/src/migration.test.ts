@@ -135,7 +135,7 @@ describe("scheduled jobs", () => {
   });
 
   test("an unknown status is rejected by the status check", () => {
-    expect(() => insertJob("j1", "RUNNING")).toThrow("CHECK constraint failed");
+    expect(() => insertJob("j1", "RUNNING")).toThrow("CHECK constraint failed: scheduled_jobs_status_check");
   });
 
   test("a new job starts with zero attempts", () => {
@@ -145,7 +145,7 @@ describe("scheduled jobs", () => {
 
   test("alt text of 400 Thai characters is accepted and 401 is rejected", () => {
     insertJob("j1", "PENDING", "\u0e01".repeat(400));
-    expect(() => insertJob("j2", "PENDING", "\u0e01".repeat(401))).toThrow("CHECK constraint failed");
+    expect(() => insertJob("j2", "PENDING", "\u0e01".repeat(401))).toThrow("CHECK constraint failed: scheduled_jobs_alt_text_check");
   });
 });
 
@@ -154,7 +154,7 @@ describe("protocol details", () => {
     insertOrg("org1", "c1");
     insertProtocol();
     insertDetail("d1", { altText: "\u0e01".repeat(400) });
-    expect(() => insertDetail("d2", { altText: "\u0e01".repeat(401) })).toThrow("CHECK constraint failed");
+    expect(() => insertDetail("d2", { altText: "\u0e01".repeat(401) })).toThrow("CHECK constraint failed: protocol_details_alt_text_check");
   });
 });
 
@@ -162,7 +162,7 @@ describe("staff", () => {
   beforeEach(() => insertOrg("org1", "c1"));
 
   test("an ACTIVE staff member without a password hash is rejected", () => {
-    expect(() => insertStaff("s1", "ACTIVE", null)).toThrow("CHECK constraint failed");
+    expect(() => insertStaff("s1", "ACTIVE", null)).toThrow("CHECK constraint failed: staff_users_active_has_password_check");
   });
 
   test("an INVITED staff member without a password hash is accepted", () => {
@@ -178,7 +178,7 @@ describe("organizations", () => {
   });
 
   test("a timezone outside the three supported ones is rejected", () => {
-    expect(() => insertOrg("org1", "c1", "Europe/London")).toThrow("CHECK constraint failed");
+    expect(() => insertOrg("org1", "c1", "Europe/London")).toThrow("CHECK constraint failed: organizations_timezone_check");
   });
 });
 
