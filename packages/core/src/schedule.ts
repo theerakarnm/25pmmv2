@@ -190,10 +190,10 @@ function nextDay(date: CalendarDate): CalendarDate {
   return { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate() };
 }
 
-function matchesRule(rule: ScheduleRule, date: CalendarDate): boolean {
+type RepeatingRule = Exclude<ScheduleRule, { repeatType: "ONCE" }>;
+
+function matchesRule(rule: RepeatingRule, date: CalendarDate): boolean {
   switch (rule.repeatType) {
-    case "ONCE":
-      return true;
     case "DAILY":
       return true;
     case "WEEKLY":
@@ -224,7 +224,7 @@ function expandOnce(
 }
 
 function expandRepeating(
-  rule: Exclude<ScheduleRule, { repeatType: "ONCE" }>,
+  rule: RepeatingRule,
   applyInstant: Date,
   expiryInstant: Date,
   timezone: Timezone,
