@@ -3,8 +3,12 @@ import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
+import { openLocalWorkerEnv } from "../apps/worker/src/local-d1.ts";
+import { makeHandler } from "../apps/worker/src/worker.ts";
 import { MigrationError, run } from "./migrate-from-postgres.ts";
 
+const NOW_MS = 1_800_000_000_000;
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const NEXTAUTH_SECRET = "fake-nextauth-secret";
 const KEY_BYTES = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const ENCRYPTION_KEY = btoa(String.fromCharCode(...KEY_BYTES));
@@ -26,7 +30,7 @@ function fixture(): Rows {
       { id: "org1", name: "Clinic A", line_channel_id: "100", line_channel_secret: legacyEncrypt("secret-a"), line_channel_token: legacyEncrypt("token-a"), timezone: null, created_at: 1000 },
       { id: "org2", name: "Clinic B", line_channel_id: "200", line_channel_secret: legacyEncrypt("secret-b"), line_channel_token: legacyEncrypt("token-b"), timezone: "Asia/Tokyo", created_at: "2000" },
     ],
-    staff_users: [{ id: "s1", organization_id: "org1", email: "Admin@clinic.test", password_hash: "$2a$10$hash", name: "Dr A", role: "ADMIN", created_at: 1500 }],
+    staff_users: [{ id: "s1", organization_id: "org1", email: "Admin@clinic.test", name: "Dr A", role: "ADMIN", created_at: 1500 }],
     users: [
       { id: "u1", organization_id: "org1", line_user_id: "Ushared", display_name: "Somchai", custom_name: null, picture_url: null, status: "ACTIVE", created_at: 1600 },
       { id: "u2", organization_id: "org2", line_user_id: "Ushared", display_name: "Somchai", custom_name: "Khun S", picture_url: "https://x.test/p.png", status: "BLOCKED", created_at: 1700 },
@@ -56,16 +60,18 @@ function fakeReader(rows: Rows) {
   return { reader, statements };
 }
 
-type Result = { sql: string | null; statements: string[]; error: unknown; writes: number };
+type Result = { sql: string | null; statements: string[]; error: unknown; writes: number; printed: string[] };
 
-async function exportSql(rows: Rows, secret = NEXTAUTH_SECRET): Promise<Result> {
+async function exportSql(rows: Rows, secret = NEXTAUTH_SECRET, nowMs = NOW_MS): Promise<Result> {
   const { reader, statements } = fakeReader(rows);
-  const result: Result = { sql: null, statements, error: undefined, writes: 0 };
+  const result: Result = { sql: null, statements, error: undefined, writes: 0, printed: [] };
   try {
     await run({
       env: { DATABASE_URL: "fake://db", ENCRYPTION_KEY, NEXTAUTH_SECRET: secret },
       argv: ["out.sql"],
       reader,
+      nowMs,
+      print: (line) => result.printed.push(line),
       writeFile: async (_path, content) => {
         result.writes += 1;
         result.sql = content;
@@ -118,8 +124,8 @@ describe("migrate-from-postgres", () => {
       { id: "org1", timezone: "Asia/Bangkok", created_at: 1000, key_version: 1, line_basic_id: null, line_bot_user_id: null, line_token_rejected: 0 },
       { id: "org2", timezone: "Asia/Tokyo", created_at: 2000, key_version: 1, line_basic_id: null, line_bot_user_id: null, line_token_rejected: 0 },
     ]);
-    expect(db.query("SELECT id, organization_id, email, password_hash, name, role, status, invite_token_hash, invite_expiry, last_sign_in, created_at FROM staff_users").all()).toEqual([
-      { id: "s1", organization_id: "org1", email: "Admin@clinic.test", password_hash: "$2a$10$hash", name: "Dr A", role: "ADMIN", status: "ACTIVE", invite_token_hash: null, invite_expiry: null, last_sign_in: null, created_at: 1500 },
+    expect(db.query("SELECT id, organization_id, email, password_hash, name, role, status, invite_expiry, last_sign_in, created_at FROM staff_users").all()).toEqual([
+      { id: "s1", organization_id: "org1", email: "Admin@clinic.test", password_hash: null, name: "Dr A", role: "ADMIN", status: "INVITED", invite_expiry: NOW_MS + WEEK_MS, last_sign_in: null, created_at: 1500 },
     ]);
     expect(db.query("SELECT id, name, archived_at, expiry_days FROM protocols").all()).toEqual([{ id: "p1", name: "Post-op", archived_at: null, expiry_days: 30 }]);
     expect(db.query("SELECT id, \"order\", send_time, repeat_until, repeat_value, preview_url, alt_text, removed_at FROM protocol_details ORDER BY id").all()).toEqual([
@@ -156,7 +162,7 @@ describe("migrate-from-postgres", () => {
 
   test("emails equal after lowercasing are refused", async () => {
     const rows = fixture();
-    rows.staff_users = [...(rows.staff_users ?? []), { id: "s2", organization_id: "org2", email: "admin@clinic.test", password_hash: "h", name: "Dr B", role: "STAFF", created_at: 1 }];
+    rows.staff_users = [...(rows.staff_users ?? []), { id: "s2", organization_id: "org2", email: "admin@clinic.test", name: "Dr B", role: "STAFF", created_at: 1 }];
     const result = await exportSql(rows);
     expect(errorCode(result)).toBe("DUPLICATE_STAFF_EMAIL: email=admin@clinic.test");
     expect(result.writes).toBe(0);
@@ -264,10 +270,60 @@ describe("migrate-from-postgres", () => {
 
   test("missing env and a bad encryption key are refused", async () => {
     const { reader } = fakeReader(fixture());
+    const nowMs = NOW_MS;
+    const print = () => {};
     const base = { DATABASE_URL: "fake://db", ENCRYPTION_KEY, NEXTAUTH_SECRET };
     const writeFile = async () => {};
-    await expect(run({ env: { ...base, NEXTAUTH_SECRET: undefined }, argv: ["o.sql"], reader, writeFile })).rejects.toThrow("MISSING_ENV: NEXTAUTH_SECRET");
-    await expect(run({ env: { ...base, ENCRYPTION_KEY: "short" }, argv: ["o.sql"], reader, writeFile })).rejects.toThrow("INVALID_ENV: ENCRYPTION_KEY");
-    await expect(run({ env: base, argv: [], reader, writeFile })).rejects.toThrow("MISSING_ARGUMENT");
+    await expect(run({ env: { ...base, NEXTAUTH_SECRET: undefined }, argv: ["o.sql"], reader, nowMs, print, writeFile })).rejects.toThrow("MISSING_ENV: NEXTAUTH_SECRET");
+    await expect(run({ env: { ...base, ENCRYPTION_KEY: "short" }, argv: ["o.sql"], reader, nowMs, print, writeFile })).rejects.toThrow("INVALID_ENV: ENCRYPTION_KEY");
+    await expect(run({ env: base, argv: [], reader, nowMs, print, writeFile })).rejects.toThrow("MISSING_ARGUMENT");
+  });
+
+  test("migrated staff cannot sign in until they set a password with the printed token", async () => {
+    const rows = fixture();
+    const detail = rows.protocol_details?.[0];
+    if (detail === undefined) throw new Error("fixture");
+    detail.content = "plain line";
+    rows.staff_users = [{ ...(rows.staff_users?.[0] ?? {}), password_hash: "$2a$10$legacyhash" }];
+    const result = await exportSql(rows, NEXTAUTH_SECRET, Date.now());
+    expect(result.error).toBeUndefined();
+    const sql = result.sql ?? "";
+    const line = result.printed[0] ?? "";
+    expect(result.printed).toHaveLength(1);
+    expect(line).toMatch(/^s1 \/staff\/set-password\?token=[A-Za-z0-9_-]{43}$/);
+    const token = new URL(line.split(" ")[1] ?? "", "https://api.test").searchParams.get("token") ?? "";
+    expect(sql).not.toContain(token);
+    expect(sql).not.toContain("$2");
+
+    const local = await openLocalWorkerEnv();
+    try {
+      for (const statement of sql.split("\n").filter((entry) => entry !== "")) await local.env.DB.prepare(statement).run();
+      const handler = makeHandler(local.env);
+      const post = (route: string, body: unknown) =>
+        handler(new Request(`https://api.test${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+      const password = "correct horse battery";
+      expect((await post("/sign-in", { email: "Admin@clinic.test", password })).status).toBe(401);
+      expect((await post("/staff/set-password", { token, password })).status).toBe(204);
+      expect((await post("/sign-in", { email: "Admin@clinic.test", password })).status).toBe(204);
+    } finally {
+      await local.dispose();
+    }
+  }, 30_000);
+
+  test("nothing is printed when the SQL write fails", async () => {
+    const printed: string[] = [];
+    const { reader } = fakeReader(fixture());
+    const failure = run({
+      env: { DATABASE_URL: "fake://db", ENCRYPTION_KEY, NEXTAUTH_SECRET },
+      argv: ["out.sql"],
+      reader,
+      nowMs: NOW_MS,
+      print: (line) => printed.push(line),
+      writeFile: async () => {
+        throw new Error("disk full");
+      },
+    });
+    await expect(failure).rejects.toThrow("disk full");
+    expect(printed).toEqual([]);
   });
 });

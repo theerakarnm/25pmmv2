@@ -7,10 +7,14 @@ import { query } from "./auth.ts";
 import { encodeBase64Url } from "./base64url.ts";
 import { CannotChangeSelf, EmailTaken, InvalidInviteToken, LastAdmin, StaffAlreadyActive, StaffNotFound } from "./errors.ts";
 import { hashPassword } from "./password.ts";
-import { Clock, Crypto, Db } from "./services.ts";
+import { Clock, Crypto, CryptoLive, Db } from "./services.ts";
 
 const INVITE_TOKEN_BYTES = 32;
-const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function issueInvite() {
+  return Effect.runPromise(newInviteToken.pipe(Effect.provide(CryptoLive)));
+}
 
 const noStore = { "cache-control": "no-store" };
 

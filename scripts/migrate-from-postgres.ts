@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { SQL } from "bun";
+import { INVITE_TTL_MS, issueInvite } from "../apps/worker/src/staff.ts";
 import {
   appliedProtocolStatuses,
   jobStatuses,
@@ -27,6 +28,8 @@ export type RunInput = {
   readonly argv: readonly string[];
   readonly reader: Reader;
   readonly writeFile: WriteFile;
+  readonly nowMs: number;
+  readonly print: (line: string) => void;
 };
 
 type Row = Readonly<Record<string, unknown>>;
@@ -46,7 +49,7 @@ const SELECTS = {
   users: `SELECT id, organization_id, line_user_id, display_name, custom_name, picture_url, status::text AS status, ${ts("created_at")} FROM users ORDER BY id`,
   userProtocols: `SELECT id, user_id, protocol_id, ${ts("applied_at")}, ${ts("expires_at")}, status::text AS status FROM user_protocols ORDER BY id`,
   scheduledJobs: `SELECT id, user_protocol_id, detail_id, ${ts("scheduled_at")}, ${ts("sent_at")}, status::text AS status, retry_count, error_message FROM scheduled_jobs ORDER BY id`,
-  staffUsers: `SELECT id, organization_id, email, password_hash, name, role::text AS role, ${ts("created_at")} FROM staff_users ORDER BY id`,
+  staffUsers: `SELECT id, organization_id, email, name, role::text AS role, ${ts("created_at")} FROM staff_users ORDER BY id`,
 } as const;
 
 export function sqlLiteral(value: SqlValue): string {
@@ -187,19 +190,25 @@ async function organizationInserts(rows: readonly Row[], keys: Keys): Promise<st
   return statements;
 }
 
-function staffInserts(rows: readonly Row[]): string[] {
+async function staffInserts(rows: readonly Row[], nowMs: number): Promise<{ statements: string[]; invites: string[] }> {
   const t = "staff_users";
   const columns = ["id", "organization_id", "email", "password_hash", "name", "role", "status", "invite_token_hash", "invite_expiry", "last_sign_in", "created_at"];
   const seen = new Set<string>();
-  return rows.map((row) => {
+  const statements: string[] = [];
+  const invites: string[] = [];
+  for (const row of rows) {
     const email = text(t, row, "email");
     const folded = email.toLowerCase();
     if (seen.has(folded)) throw new MigrationError("DUPLICATE_STAFF_EMAIL", `email=${folded}`);
     seen.add(folded);
     const name = nullableText(t, row, "name");
     if (name === null || name.trim() === "") throw new MigrationError("EMPTY_STAFF_NAME", `staff=${rowId(row)}`);
-    return insert(t, columns, [text(t, row, "id"), text(t, row, "organization_id"), email, text(t, row, "password_hash"), name, oneOf(t, row, "role", staffRoles), "ACTIVE", null, null, null, int(t, row, "created_at")]);
-  });
+    // Legacy bcrypt hashes are unusable in v2, so every migrated person must set a password through an invite.
+    const invite = await issueInvite();
+    statements.push(insert(t, columns, [text(t, row, "id"), text(t, row, "organization_id"), email, null, name, oneOf(t, row, "role", staffRoles), "INVITED", invite.tokenHash, nowMs + INVITE_TTL_MS, null, int(t, row, "created_at")]));
+    invites.push(`${rowId(row)} ${invite.setPasswordPath}`);
+  }
+  return { statements, invites };
 }
 
 function userInserts(rows: readonly Row[]): string[] {
@@ -251,7 +260,7 @@ async function select(reader: Reader, table: string, statement: string): Promise
   return (await reader(statement)).map((raw) => toRow(table, raw));
 }
 
-export async function run({ env, argv, reader, writeFile: write }: RunInput): Promise<void> {
+export async function run({ env, argv, reader, writeFile: write, nowMs, print }: RunInput): Promise<void> {
   const config = parseEnv(env);
   const outputPath = argv[0];
   if (outputPath === undefined || outputPath === "") throw new MigrationError("MISSING_ARGUMENT", "output file path");
@@ -265,9 +274,11 @@ export async function run({ env, argv, reader, writeFile: write }: RunInput): Pr
   const jobs = await select(reader, "scheduled_jobs", SELECTS.scheduledJobs);
   const staff = await select(reader, "staff_users", SELECTS.staffUsers);
 
+  const organizationStatements = await organizationInserts(organizations, keys);
+  const staffUsers = await staffInserts(staff, nowMs);
   const statements = [
-    ...(await organizationInserts(organizations, keys)),
-    ...staffInserts(staff),
+    ...organizationStatements,
+    ...staffUsers.statements,
     ...userInserts(users),
     ...protocolInserts(protocols),
     ...detailInserts(details),
@@ -275,6 +286,7 @@ export async function run({ env, argv, reader, writeFile: write }: RunInput): Pr
     ...jobInserts(jobs, details),
   ];
   await write(outputPath, `${statements.join("\n")}\n`);
+  for (const line of staffUsers.invites) print(line);
 }
 
 if (import.meta.main) {
@@ -285,6 +297,8 @@ if (import.meta.main) {
       env: process.env,
       argv: process.argv.slice(2),
       reader: (statement) => (sql ??= new SQL(url)).unsafe(statement),
+      nowMs: Date.now(),
+      print: (line) => console.log(line),
       writeFile: (path, content) => writeFile(path, content, { flag: "wx", mode: 0o600 }),
     });
   } catch (error) {
