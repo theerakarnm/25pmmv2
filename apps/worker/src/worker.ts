@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { Api } from "./api.ts";
 import { ApplyGroupLive } from "./apply.ts";
 import { AdminAuthenticationLive, AuthGroupLive, AuthenticationLive, BootstrapAuthenticationLive } from "./auth.ts";
+import { consumeDeadLetter, consumeDispatchMessage, dispatchCron, logAlert, type DispatchAlert, type Settled } from "./dispatch.ts";
 import { consumeEventMessage } from "./line-events.ts";
 import { LineWebhookGroupLive } from "./line-webhook.ts";
 import { PatientsGroupLive } from "./patients.ts";
@@ -18,16 +19,20 @@ import {
   ConfigLive,
   CryptoLive,
   DbLive,
-  DispatchQueueUnwired,
+  DispatchQueueLive,
   EventsQueueLive,
+  type FetchLine,
   LineClient,
+  LineClientLive,
   LineClientUnwired,
 } from "./services.ts";
 
 type WebHandler = (request: Request) => Promise<Response>;
 
 const servicesLayer = (env: Env, lineClient: Layer.Layer<LineClient>, bucket: Layer.Layer<Bucket>, clock: Layer.Layer<Clock> = ClockLive) =>
-  Layer.mergeAll(DbLive(env.DB), clock, ConfigLive(env), CryptoLive, bucket, DispatchQueueUnwired, EventsQueueLive(env.EVENTS_QUEUE), lineClient);
+  Layer.mergeAll(DbLive(env.DB), clock, ConfigLive(env), CryptoLive, bucket, DispatchQueueLive(env.DISPATCH_QUEUE), EventsQueueLive(env.EVENTS_QUEUE), lineClient);
+
+type Services = Layer.Layer.Success<ReturnType<typeof servicesLayer>>;
 
 export function makeHandler(
   env: Env,
@@ -73,16 +78,36 @@ async function consumeEvents(batch: MessageBatch, env: Env, lineClient: Layer.La
   }
 }
 
-export function makeQueueHandler(lineClient: Layer.Layer<LineClient> = LineClientUnwired): (batch: MessageBatch, env: Env) => Promise<void> {
+function settle(message: Message, settled: Settled): void {
+  if (settled.kind === "ack") message.ack();
+  else message.retry({ delaySeconds: settled.delaySeconds });
+}
+
+async function consumeEach(
+  batch: MessageBatch,
+  consume: (message: Message) => Effect.Effect<Settled, never, Services>,
+  layer: Layer.Layer<Services>,
+): Promise<void> {
+  // Sequential on purpose: one failing message must not affect its neighbours.
+  for (const message of batch.messages) settle(message, await Effect.runPromise(consume(message).pipe(Effect.provide(layer))));
+}
+
+// Bound explicitly: a detached fetch throws "Illegal invocation" in Workers.
+const lineFetch: FetchLine = (url, init) => fetch(url, init);
+
+export function makeQueueHandler(
+  lineClient: Layer.Layer<LineClient> = LineClientLive(lineFetch),
+  clock: Layer.Layer<Clock> = ClockLive,
+  alert: DispatchAlert = logAlert,
+): (batch: MessageBatch, env: Env) => Promise<void> {
   return async (batch, env) => {
     switch (batch.queue) {
       case "25pmm-events":
         return consumeEvents(batch, env, lineClient);
-      // Dispatch is a later lane; retrying keeps its messages from being counted as sent.
       case "25pmm-dispatch":
-        return batch.retryAll();
+        return consumeEach(batch, (message) => consumeDispatchMessage(message.body, message.attempts), servicesLayer(env, lineClient, BucketLive(env.BUCKET), clock));
       case "25pmm-dlq":
-        return;
+        return consumeEach(batch, (message) => consumeDeadLetter(message.body, alert), servicesLayer(env, lineClient, BucketLive(env.BUCKET), clock));
       default:
         console.error("queue batch for an unknown queue", batch.queue);
         return batch.retryAll();
@@ -90,9 +115,13 @@ export function makeQueueHandler(lineClient: Layer.Layer<LineClient> = LineClien
   };
 }
 
+export function makeScheduledHandler(clock: Layer.Layer<Clock> = ClockLive): (controller: ScheduledController, env: Env) => Promise<void> {
+  return (_controller, env) =>
+    Effect.runPromise(dispatchCron(env.DB).pipe(Effect.provide(servicesLayer(env, LineClientUnwired, BucketLive(env.BUCKET), clock))));
+}
+
 export default {
   fetch: (request, env) => handlerFor(env)(request),
-  // Later lanes own scheduling and dispatch.
-  scheduled: async () => {},
+  scheduled: makeScheduledHandler(),
   queue: makeQueueHandler(),
 } satisfies ExportedHandler<Env>;

@@ -295,14 +295,14 @@ describe("events processed out of order", () => {
 });
 
 describe("queue routing", () => {
-  test("dispatch messages are retried and never acked", async () => {
+  test("a dispatch message for an unknown job is acked", async () => {
     const delivered = await runQueue("25pmm-dispatch", [{ jobId: "j1" }]);
 
-    expect(delivered).toEqual({ acked: 0, retried: 0, retriedAll: true });
+    expect(delivered).toEqual({ acked: 1, retried: 0, retriedAll: false });
   });
 
-  test("the dead-letter queue returns without retrying, and an unknown queue is retried", async () => {
-    expect(await runQueue("25pmm-dlq", [{}])).toEqual({ acked: 0, retried: 0, retriedAll: false });
+  test("the dead-letter queue acks a body it does not handle, and an unknown queue is retried", async () => {
+    expect(await runQueue("25pmm-dlq", [{}])).toEqual({ acked: 1, retried: 0, retriedAll: false });
     expect(await runQueue("25pmm-unknown", [{}])).toEqual({ acked: 0, retried: 0, retriedAll: true });
   });
 });

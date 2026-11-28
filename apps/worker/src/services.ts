@@ -1,5 +1,5 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import { Context, Data, Effect, Layer, Option, type Redacted } from "effect";
+import { Context, Data, Effect, Layer, Option, Redacted } from "effect";
 import type { EventMessage } from "./api.ts";
 import * as schema from "@25pmm/db/schema";
 import { decodeBase64Url, encodeBase64Url } from "./base64url.ts";
@@ -170,14 +170,21 @@ export const BucketLive = (bucket: R2Bucket) =>
       }),
   });
 
+export type DispatchMessage = { readonly jobId: string; readonly delaySeconds: number };
+
 export class DispatchQueue extends Context.Tag("25pmm/DispatchQueue")<
   DispatchQueue,
-  { readonly sendBatch: (jobIds: readonly string[]) => Effect.Effect<void> }
+  { readonly sendBatch: (messages: readonly DispatchMessage[]) => Effect.Effect<void, QueueUnavailable> }
 >() {}
 
-export const DispatchQueueUnwired = Layer.succeed(DispatchQueue, {
-  sendBatch: () => Effect.die(new Error("DispatchQueue is not wired yet")),
-});
+export const DispatchQueueLive = (queue: Queue) =>
+  Layer.succeed(DispatchQueue, {
+    sendBatch: (messages) =>
+      Effect.tryPromise({
+        try: () => queue.sendBatch(messages.map(({ jobId, delaySeconds }) => ({ body: { jobId }, delaySeconds }))),
+        catch: () => new QueueUnavailable(),
+      }),
+  });
 
 export class EventsQueue extends Context.Tag("25pmm/EventsQueue")<
   EventsQueue,
@@ -197,15 +204,93 @@ export type CredentialCheck =
 
 export type LineProfile = { readonly displayName: string; readonly pictureUrl: string | null };
 
+/** The stored snapshot of a job; IMAGE and VIDEO values are stored R2 keys and go to LINE as stored. */
+export type PushMessage = {
+  readonly messageType: "TEXT" | "IMAGE" | "VIDEO" | "FLEX";
+  readonly content: string;
+  readonly previewUrl: string | null;
+  readonly altText: string | null;
+};
+
+export type PushRequest = {
+  readonly token: Redacted.Redacted<string>;
+  readonly lineUserId: string;
+  /** The job id: LINE answers 409 to a key it already accepted. */
+  readonly retryKey: string;
+  readonly message: PushMessage;
+};
+
+/** Rejected is a refusal that retrying cannot fix; Retryable carries a short reason safe to store. */
+export type PushOutcome =
+  | { readonly _tag: "Accepted" }
+  | { readonly _tag: "Rejected"; readonly status: number }
+  | { readonly _tag: "Retryable"; readonly reason: string };
+
+/** None only for FLEX content that is not valid JSON. */
+export function toLineMessage(message: PushMessage): Option.Option<Record<string, unknown>> {
+  switch (message.messageType) {
+    case "TEXT":
+      return Option.some({ type: "text", text: message.content });
+    case "IMAGE":
+      return Option.some({ type: "image", originalContentUrl: message.content, previewImageUrl: message.previewUrl ?? message.content });
+    case "VIDEO":
+      return Option.some({ type: "video", originalContentUrl: message.content, previewImageUrl: message.previewUrl });
+    case "FLEX":
+      try {
+        return Option.some({ type: "flex", altText: message.altText, contents: JSON.parse(message.content) });
+      } catch {
+        return Option.none();
+      }
+  }
+}
+
+const LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push";
+const LINE_PUSH_TIMEOUT_MS = 10_000;
+
+function classifyPush(status: number): PushOutcome {
+  if ((status >= 200 && status < 300) || status === 409) return { _tag: "Accepted" };
+  if (status === 429 || status >= 500) return { _tag: "Retryable", reason: `line ${status}` };
+  return { _tag: "Rejected", status };
+}
+
+/** The narrow shape of fetch push needs, so tests pass a plain function. */
+export type FetchLine = (url: string, init: RequestInit) => Promise<Response>;
+
+const push = (fetchLine: FetchLine) => (request: PushRequest) =>
+  Effect.gen(function* () {
+    const line = toLineMessage(request.message);
+    if (Option.isNone(line)) return yield* Effect.die(new Error("push called with an unreadable FLEX message"));
+    const response = yield* Effect.tryPromise(() =>
+      fetchLine(LINE_PUSH_URL, {
+        method: "POST",
+        headers: { authorization: `Bearer ${Redacted.value(request.token)}`, "content-type": "application/json", "x-line-retry-key": request.retryKey },
+        body: JSON.stringify({ to: request.lineUserId, messages: [line.value] }),
+        signal: AbortSignal.timeout(LINE_PUSH_TIMEOUT_MS),
+      }),
+    ).pipe(Effect.option);
+    return Option.match(response, {
+      onNone: (): PushOutcome => ({ _tag: "Retryable", reason: "line unreachable" }),
+      onSome: (received) => classifyPush(received.status),
+    });
+  });
+
 export class LineClient extends Context.Tag("25pmm/LineClient")<
   LineClient,
   {
-    readonly push: (jobId: string) => Effect.Effect<void>;
+    readonly push: (request: PushRequest) => Effect.Effect<PushOutcome>;
     readonly verifyToken: (token: Redacted.Redacted<string>) => Effect.Effect<CredentialCheck, LineUnavailable>;
     /** None means LINE refused: the user is unknown or blocked, or the token was rejected. */
     readonly getProfile: (token: Redacted.Redacted<string>, lineUserId: string) => Effect.Effect<Option.Option<LineProfile>, LineUnavailable>;
   }
 >() {}
+
+/** Only push is real; verifyToken and getProfile stay unwired until their lane. */
+export const LineClientLive = (fetchLine: FetchLine) =>
+  Layer.succeed(LineClient, {
+    push: push(fetchLine),
+    verifyToken: () => Effect.die(new Error("LineClient is not wired yet")),
+    getProfile: () => Effect.die(new Error("LineClient is not wired yet")),
+  });
 
 export const LineClientUnwired = Layer.succeed(LineClient, {
   push: () => Effect.die(new Error("LineClient is not wired yet")),
