@@ -1,0 +1,28 @@
+{
+  "name": "25pmm-worker",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "send_metrics": false,
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "25pmm",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "25pmm-uploads" }],
+  "queues": {
+    "producers": [
+      { "binding": "DISPATCH_QUEUE", "queue": "25pmm-dispatch" },
+      { "binding": "EVENTS_QUEUE", "queue": "25pmm-events" },
+      { "binding": "DLQ", "queue": "25pmm-dlq" }
+    ],
+    "consumers": [
+      { "queue": "25pmm-dispatch", "dead_letter_queue": "25pmm-dlq" },
+      { "queue": "25pmm-events", "dead_letter_queue": "25pmm-dlq" },
+      { "queue": "25pmm-dlq" }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "25pmm-db",
+  "compatibility_date": "2026-11-01",
+  "send_metrics": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "25pmm",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@25pmm/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./schedule": "./src/schedule.ts",
+    "./expiry": "./src/expiry.ts"
+  }
+}

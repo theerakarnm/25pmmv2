@@ -1,0 +1,13 @@
+{
+  "name": "25pmm-v2",
+  "private": true,
+  "workspaces": ["packages/*", "apps/worker"],
+  "scripts": {
+    "test": "TZ=UTC bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

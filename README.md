@@ -34,6 +34,19 @@ If that API does not fit the installed version, stop and propose an alternative.
 Call the LINE Messaging API with `fetch`.
 Do not use `@line/bot-sdk`.
 
+## Configuration
+
+`MEDIA_BASE_URL` is not a secret.
+It is the bare https origin of this Worker, for example `https://25pmm.example.com`: no path, query, or credentials.
+Set it as a Worker var per environment.
+Without it, IMAGE and VIDEO jobs that use uploaded files retry and then dead-letter.
+Messages with legacy https media, TEXT, and FLEX still send.
+
+Uploaded media stays private in R2.
+LINE gets signed links `<origin>/media/<orgId>/<file>?expires=...&signature=...`, valid for 30 days after the job's scheduled time (at least 24 hours from the send).
+The signing key derives from `ENCRYPTION_KEY`.
+Rotating `ENCRYPTION_KEY` breaks media links that were already sent.
+
 ## Layout, later
 
 `packages/core` holds the schedule engine and domain types, with no IO.
