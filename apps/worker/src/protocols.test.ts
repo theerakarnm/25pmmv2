@@ -500,6 +500,51 @@ describe("PUT /protocols/:id", () => {
   });
 });
 
+describe("legacy https media", () => {
+  const LEGACY_VIDEO = "https://legacy.test/v.mp4";
+  const LEGACY_PREVIEW = "https://legacy.test/p.jpg";
+
+  async function migratedProtocol(): Promise<string> {
+    const id = await createOk();
+    await exec(local.env.DB, "UPDATE protocol_details SET removed_at = 1 WHERE protocol_id = ?", id);
+    await exec(
+      local.env.DB,
+      "INSERT INTO protocol_details (id, protocol_id, \"order\", message_type, content, repeat_type, send_time, repeat_until, preview_url) VALUES ('legacy-detail', ?, 1, 'VIDEO', ?, 'DAILY', '09:00', 'PROTOCOL_EXPIRY', ?)",
+      id,
+      LEGACY_VIDEO,
+      LEGACY_PREVIEW,
+    );
+    bucket.heads.length = 0;
+    return id;
+  }
+
+  const video = (content: string, previewUrl: string, over: Message = {}) => text(1, { messageType: "VIDEO", content, previewUrl, ...over });
+
+  test("an update keeps the https URLs the protocol already stores, without asking the bucket", async () => {
+    const id = await migratedProtocol();
+
+    const response = await call("PUT", `/protocols/${id}`, staffA, protocolBody([video(LEGACY_VIDEO, LEGACY_PREVIEW, { sendTime: "10:00" })]));
+
+    expect(response.status).toBe(204);
+    expect(bucket.heads).toEqual([]);
+    expect(await liveDetails(id)).toMatchObject([{ content: LEGACY_VIDEO, preview_url: LEGACY_PREVIEW, send_time: "10:00" }]);
+  });
+
+  test.each([
+    ["an https URL the protocol does not store", "https://legacy.test/other.mp4", LEGACY_PREVIEW],
+    ["a stored preview URL used as the content", LEGACY_PREVIEW, LEGACY_PREVIEW],
+    ["a stored content URL used as the preview", LEGACY_VIDEO, LEGACY_VIDEO],
+  ])("refuses %s", async (_name, content, previewUrl) => {
+    const id = await migratedProtocol();
+    const response = await call("PUT", `/protocols/${id}`, staffA, protocolBody([video(content, previewUrl)]));
+    expect(await reasonOf(response)).toBe("upload_key_invalid");
+  });
+
+  test("a new protocol cannot use an https URL", async () => {
+    expect(await reasonOf(await create(protocolBody([video(LEGACY_VIDEO, LEGACY_PREVIEW)])))).toBe("upload_key_invalid");
+  });
+});
+
 describe("POST /protocols/:id/archive", () => {
   test("an ADMIN archives, and the protocol disappears from reads", async () => {
     const id = await createOk();

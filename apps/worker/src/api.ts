@@ -430,7 +430,8 @@ const MESSAGES_MAX = 100;
 const ORDER_MAX = 1000;
 const CONTENT_MAX_LENGTH = 50_000;
 const ALT_TEXT_MAX_LENGTH = 400;
-const UPLOAD_KEY_MAX_LENGTH = 200;
+/** LINE refuses a media URL longer than this. */
+export const MEDIA_URL_MAX_LENGTH = 2000;
 
 const jsonInt = (field: string, min: number, max: number) =>
   Schema.Number.annotations(invalid(field)).pipe(Schema.int(invalid(field)), Schema.between(min, max, invalid(field))).annotations(invalid(field));
@@ -489,7 +490,7 @@ export const ProtocolMessageInput = Schema.Struct({
   messageType: MessageType,
   content: boundedString("content", CONTENT_MAX_LENGTH),
   ...scheduleFields,
-  previewUrl: optionalOrNull("previewUrl", boundedString("previewUrl", UPLOAD_KEY_MAX_LENGTH)),
+  previewUrl: optionalOrNull("previewUrl", boundedString("previewUrl", MEDIA_URL_MAX_LENGTH)),
   altText: optionalOrNull("altText", boundedString("altText", ALT_TEXT_MAX_LENGTH)),
 }).annotations(invalid("message"));
 export type ProtocolMessageInput = Schema.Schema.Type<typeof ProtocolMessageInput>;

@@ -3,6 +3,7 @@ import { Effect, Either, Option, Redacted, Schema } from "effect";
 import { organizations, scheduledJobs, userProtocols, users } from "@25pmm/db/schema";
 import { completeExpired } from "./apply.ts";
 import { query } from "./auth.ts";
+import { resolveMedia } from "./media.ts";
 import { decryptChannel } from "./settings.ts";
 import { Clock, DispatchQueue, LineClient, toLineMessage, type DispatchMessage, type PushMessage } from "./services.ts";
 
@@ -119,6 +120,7 @@ const lease = (jobId: string) =>
         previewUrl: scheduledJobs.previewUrl,
         altText: scheduledJobs.altText,
         userProtocolId: scheduledJobs.userProtocolId,
+        scheduledAt: scheduledJobs.scheduledAt,
       }),
   );
 
@@ -178,7 +180,7 @@ const findRecipient = (userProtocolId: string) =>
       .limit(1),
   );
 
-function sendLeased(jobId: string, attempts: number, job: PushMessage & { readonly userProtocolId: string }) {
+function sendLeased(jobId: string, attempts: number, job: PushMessage & { readonly userProtocolId: string; readonly scheduledAt: number }) {
   return Effect.gen(function* () {
     if (Option.isNone(toLineMessage(job))) {
       yield* settleLeased(jobId, { status: "FAILED", lastError: "invalid flex content" });
@@ -186,8 +188,13 @@ function sendLeased(jobId: string, attempts: number, job: PushMessage & { readon
     }
     const recipient = (yield* findRecipient(job.userProtocolId))[0];
     if (recipient === undefined) return yield* Effect.die(new Error("recipient row is missing"));
+    const message = yield* resolveMedia(job, recipient.organizationId, job.scheduledAt);
+    if (Option.isNone(message)) {
+      yield* settleLeased(jobId, { status: "FAILED", lastError: "invalid media reference" });
+      return ack;
+    }
     const token = yield* decryptChannel("line_channel_token", recipient.organizationId, recipient.keyVersion, recipient.token);
-    const outcome = yield* (yield* LineClient).push({ token: Redacted.make(token), lineUserId: recipient.lineUserId, retryKey: jobId, message: { messageType: job.messageType, content: job.content, previewUrl: job.previewUrl, altText: job.altText } });
+    const outcome = yield* (yield* LineClient).push({ token: Redacted.make(token), lineUserId: recipient.lineUserId, retryKey: jobId, message: message.value });
     switch (outcome._tag) {
       case "Accepted": {
         const now = yield* (yield* Clock).nowMs;

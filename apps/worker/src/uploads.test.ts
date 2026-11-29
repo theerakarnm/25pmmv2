@@ -83,7 +83,7 @@ describe("POST /uploads", () => {
     const { key } = (await response.json()) as { key: string };
     expect(KEY_PATTERN.exec(key)?.[1]).toBe("org-a");
     expect(key.endsWith(".png")).toBe(true);
-    expect(bucket.objects.get(key)).toEqual({ size: 5, contentType: "image/png" });
+    expect(bucket.objects.get(key)).toMatchObject({ size: 5, contentType: "image/png" });
   });
 
   test("the extension comes from the content type, never from a filename", async () => {

@@ -14,7 +14,7 @@ type ChannelColumn = "line_channel_secret" | "line_channel_token";
 /** Binds a ciphertext to its column, clinic and key version, so it fails to open anywhere else. */
 const aad = (column: ChannelColumn, organizationId: string, keyVersion: number) => `25pmm:${column}:${organizationId}:v${keyVersion}`;
 
-const encryptionKey = Effect.gen(function* () {
+export const encryptionKey = Effect.gen(function* () {
   const { encryptionKey } = yield* Config;
   if (Option.isSome(encryptionKey)) return encryptionKey.value;
   yield* Effect.logError("ENCRYPTION_KEY is missing or malformed");

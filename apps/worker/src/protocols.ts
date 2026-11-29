@@ -3,14 +3,14 @@ import { and, desc, eq, exists, isNull, or, sql } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { InvalidScheduleError, parseScheduleDetail, type ScheduleRule, type StoredScheduleDetail } from "@25pmm/core/schedule";
 import { protocolDetails, protocols } from "@25pmm/db/schema";
-import { Api, CurrentStaff, type ProtocolMessageInput, type ScheduleInput } from "./api.ts";
+import { Api, CurrentStaff, MEDIA_URL_MAX_LENGTH, type ProtocolMessageInput, type ScheduleInput } from "./api.ts";
 import { query } from "./auth.ts";
 import { InvalidProtocol, ProtocolNotFound, StorageUnavailable, type invalidProtocolReasons } from "./errors.ts";
 import { Bucket, Clock, Crypto, Db } from "./services.ts";
+import { isHttpsUrl, isUploadKey, type Extension } from "./media.ts";
 import { PREVIEW_MAX_BYTES } from "./uploads.ts";
 
 type Reason = (typeof invalidProtocolReasons)[number];
-type Extension = "jpg" | "png" | "mp4";
 
 const TEXT_MAX_LENGTH = 5000;
 const FLEX_MAX_LENGTH = 50_000;
@@ -31,14 +31,6 @@ type StoredMessage = StoredScheduleDetail & {
 };
 
 const invalid = (reason: Reason) => new InvalidProtocol({ reason });
-
-const UPLOAD_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|mp4)$/;
-
-function isUploadKey(key: string, organizationId: string, allowed: readonly Extension[]): boolean {
-  if (!key.startsWith(`${organizationId}/`)) return false;
-  const extension = UPLOAD_NAME.exec(key.slice(organizationId.length + 1))?.[1];
-  return allowed.some((candidate) => candidate === extension);
-}
 
 /** ONCE has no end rule, and a day field only means something to the repeat type that reads it. */
 export function storedSchedule(message: ScheduleInput): Effect.Effect<StoredScheduleDetail, InvalidProtocol> {
@@ -67,7 +59,13 @@ export const checkSchedule = (schedule: StoredScheduleDetail): Effect.Effect<Sch
     }
   });
 
-function checkMedia(message: ProtocolMessageInput, organizationId: string): Reason | undefined {
+/** A legacy https URL is kept only where this protocol already stores it in the same role. */
+const keepsLegacyUrl = (value: string, live: ReadonlySet<string>) => value.length <= MEDIA_URL_MAX_LENGTH && isHttpsUrl(value) && live.has(value);
+
+const isMedia = (value: string, organizationId: string, allowed: readonly Extension[], live: ReadonlySet<string>) =>
+  isUploadKey(value, organizationId, allowed) || keepsLegacyUrl(value, live);
+
+function checkMedia(message: ProtocolMessageInput, organizationId: string, live: LiveKeys): Reason | undefined {
   const { messageType, content, previewUrl, altText } = message;
   if (previewUrl !== undefined && messageType !== "VIDEO") return "preview_not_allowed";
   if (messageType === "VIDEO" && previewUrl === undefined) return "preview_required";
@@ -79,10 +77,10 @@ function checkMedia(message: ProtocolMessageInput, organizationId: string): Reas
     case "FLEX":
       return content.length >= 1 && content.length <= FLEX_MAX_LENGTH ? undefined : "content_invalid";
     case "IMAGE":
-      return isUploadKey(content, organizationId, ["jpg", "png"]) ? undefined : "upload_key_invalid";
+      return isMedia(content, organizationId, ["jpg", "png"], live.content) ? undefined : "upload_key_invalid";
     case "VIDEO":
-      if (!isUploadKey(content, organizationId, ["mp4"])) return "upload_key_invalid";
-      return previewUrl !== undefined && isUploadKey(previewUrl, organizationId, ["jpg", "png"]) ? undefined : "upload_key_invalid";
+      if (!isMedia(content, organizationId, ["mp4"], live.content)) return "upload_key_invalid";
+      return previewUrl !== undefined && isMedia(previewUrl, organizationId, ["jpg", "png"], live.previews) ? undefined : "upload_key_invalid";
     default: {
       const unchecked: never = messageType;
       return unchecked;
@@ -90,11 +88,11 @@ function checkMedia(message: ProtocolMessageInput, organizationId: string): Reas
   }
 }
 
-function storedMessage(message: ProtocolMessageInput, organizationId: string): Effect.Effect<StoredMessage, InvalidProtocol> {
+function storedMessage(message: ProtocolMessageInput, organizationId: string, live: LiveKeys): Effect.Effect<StoredMessage, InvalidProtocol> {
   return Effect.gen(function* () {
     const schedule = yield* storedSchedule(message);
     yield* checkSchedule(schedule);
-    const reason = checkMedia(message, organizationId);
+    const reason = checkMedia(message, organizationId, live);
     if (reason !== undefined) return yield* invalid(reason);
     return { ...schedule, order: message.order, messageType: message.messageType, content: message.content, previewUrl: message.previewUrl ?? null, altText: message.altText ?? null };
   });
@@ -145,9 +143,9 @@ const checkUploadExists = ({ key, maxBytes }: UploadRef) =>
 
 function validatedMessages(organizationId: string, inputs: readonly ProtocolMessageInput[], live: LiveKeys = NO_LIVE_KEYS) {
   return Effect.gen(function* () {
-    const messages = yield* Effect.forEach(inputs, (input) => storedMessage(input, organizationId));
+    const messages = yield* Effect.forEach(inputs, (input) => storedMessage(input, organizationId, live));
     if (new Set(messages.map((message) => message.order)).size !== messages.length) return yield* invalid("order_duplicate");
-    yield* Effect.forEach(uploadRefs(messages).filter((ref) => !alreadyChecked(live)(ref)), checkUploadExists, { concurrency: HEAD_CONCURRENCY, discard: true });
+    yield* Effect.forEach(uploadRefs(messages).filter((ref) => !isHttpsUrl(ref.key) && !alreadyChecked(live)(ref)), checkUploadExists, { concurrency: HEAD_CONCURRENCY, discard: true });
     return messages;
   });
 }

@@ -6,6 +6,7 @@ import { exec, rows, type SqlParam } from "./test-support.ts";
 import { makeQueueHandler, makeScheduledHandler } from "./worker.ts";
 
 const ENCRYPTION_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+const MEDIA_BASE_URL = "https://media.test";
 const TOKEN = "fake-line-token";
 const NOW = 1_796_094_000_000;
 const SECOND = 1000;
@@ -46,7 +47,7 @@ beforeAll(async () => {
     },
   };
   // The fake stands in for the Queue binding; only sendBatch is used.
-  env = { ...local.env, ENCRYPTION_KEY, DISPATCH_QUEUE: dispatchQueue as unknown as Queue };
+  env = { ...local.env, ENCRYPTION_KEY, MEDIA_BASE_URL, DISPATCH_QUEUE: dispatchQueue as unknown as Queue };
 }, 30_000);
 
 afterAll(async () => {
@@ -365,6 +366,74 @@ describe("consumer", () => {
   });
 });
 
+describe("media references", () => {
+  const OWN = "org-a/00000000-0000-4000-8000-0000000000aa.png";
+  const withoutMediaBaseUrl = async <T>(act: () => Promise<T>): Promise<T> => {
+    const kept = env;
+    env = { ...local.env, ENCRYPTION_KEY, DISPATCH_QUEUE: kept.DISPATCH_QUEUE };
+    try {
+      return await act();
+    } finally {
+      env = kept;
+    }
+  };
+
+  test("a legacy https URL goes to LINE unchanged, and so do TEXT and FLEX, without MEDIA_BASE_URL", async () => {
+    await seedJob({ id: "image", type: "IMAGE", content: "https://legacy.test/a.png" });
+    await seedJob({ id: "text" });
+    await withoutMediaBaseUrl(async () => {
+      await deliver({ jobId: "image" });
+      await deliver({ jobId: "text" });
+    });
+    expect(pushes.map((p) => [p.message.content, p.message.previewUrl])).toEqual([["https://legacy.test/a.png", null], ["snapshot text", null]]);
+    expect((await job("image")).status).toBe("SENT");
+  });
+
+  test("an upload key of the clinic becomes a signed link under MEDIA_BASE_URL", async () => {
+    await seedJob({ type: "IMAGE", content: OWN });
+    await deliver({ jobId: JOB });
+    expect(pushes[0]!.message.content).toMatch(new RegExp(`^${MEDIA_BASE_URL}/media/${OWN}\\?expires=\\d+&signature=[A-Za-z0-9_-]{43}$`));
+  });
+
+  test("a redelivery of the same job sends the same link under the same retry key", async () => {
+    await seedJob({ type: "IMAGE", content: OWN });
+    await deliver({ jobId: JOB });
+    now += 5 * MINUTE;
+    await run("UPDATE scheduled_jobs SET status = 'QUEUED', last_error = NULL");
+    await deliver({ jobId: JOB });
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1]!.message).toEqual(pushes[0]!.message);
+    expect(pushes[1]!.retryKey).toBe(pushes[0]!.retryKey);
+  });
+
+  test.each([
+    ["another clinic's key", "org-b/00000000-0000-4000-8000-0000000000aa.png"],
+    ["a plain http URL", "http://legacy.test/a.png"],
+    ["text that is no reference", "not a url"],
+  ])("fails the job without sending when the content is %s", async (_name, content) => {
+    await seedJob({ type: "IMAGE", content });
+    expect(await deliver({ jobId: JOB })).toEqual({ acked: 1, retried: [] });
+    expect(await job()).toMatchObject({ status: "FAILED", last_error: "invalid media reference" });
+    expect(pushes).toHaveLength(0);
+  });
+
+  test("fails the job when only the video preview is not a valid reference", async () => {
+    await seedJob({ type: "VIDEO", content: "https://legacy.test/v.mp4", preview: "org-b/00000000-0000-4000-8000-0000000000aa.png" });
+    await deliver({ jobId: JOB });
+    expect(await job()).toMatchObject({ status: "FAILED", last_error: "invalid media reference" });
+    expect(pushes).toHaveLength(0);
+  });
+
+  test("retries instead of sending a raw key when MEDIA_BASE_URL is missing", async () => {
+    await seedJob({ type: "IMAGE", content: OWN });
+    const delivered = await withoutMediaBaseUrl(() => deliver({ jobId: JOB }));
+    expect(delivered.acked).toBe(0);
+    expect(delivered.retried).toHaveLength(1);
+    expect(pushes).toHaveLength(0);
+    expect((await job()).status).toBe("QUEUED");
+  });
+});
+
 describe("dead letters", () => {
   test("a dead-lettered QUEUED job becomes FAILED and raises one alert with job id and org id only", async () => {
     await seedJob({ lastError: null });
@@ -426,8 +495,8 @@ describe("LineClientLive.push", () => {
 
   test("maps IMAGE, VIDEO and FLEX from the snapshot", async () => {
     const body = async (message: PushRequest["message"]) => JSON.parse((await pushWith(message, () => new Response("{}"))).calls[0]!.init.body as string).messages[0];
-    expect(await body({ messageType: "IMAGE", content: "org/a.png", previewUrl: null, altText: null })).toEqual({ type: "image", originalContentUrl: "org/a.png", previewImageUrl: "org/a.png" });
-    expect(await body({ messageType: "VIDEO", content: "org/v.mp4", previewUrl: "org/p.png", altText: null })).toEqual({ type: "video", originalContentUrl: "org/v.mp4", previewImageUrl: "org/p.png" });
+    expect(await body({ messageType: "IMAGE", content: "https://m.test/a.png", previewUrl: null, altText: null })).toEqual({ type: "image", originalContentUrl: "https://m.test/a.png", previewImageUrl: "https://m.test/a.png" });
+    expect(await body({ messageType: "VIDEO", content: "https://m.test/v.mp4", previewUrl: "https://m.test/p.png", altText: null })).toEqual({ type: "video", originalContentUrl: "https://m.test/v.mp4", previewImageUrl: "https://m.test/p.png" });
     expect(await body({ messageType: "FLEX", content: '{"type":"bubble"}', previewUrl: null, altText: "alt" })).toEqual({ type: "flex", altText: "alt", contents: { type: "bubble" } });
   });
 

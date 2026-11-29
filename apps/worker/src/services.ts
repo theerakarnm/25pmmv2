@@ -10,6 +10,8 @@ declare global {
   interface Env {
     readonly ENCRYPTION_KEY?: string;
     readonly SUPERADMIN_BOOTSTRAP_TOKEN?: string;
+    /** Not a secret: the bare https origin of this Worker, used to build the media links sent to LINE. */
+    readonly MEDIA_BASE_URL?: string;
   }
 }
 
@@ -29,6 +31,8 @@ export class Config extends Context.Tag("25pmm/Config")<
     readonly encryptionKey: Option.Option<Uint8Array>;
     /** Empty when unset; the bootstrap middleware refuses every request then. */
     readonly bootstrapToken: string;
+    /** None when MEDIA_BASE_URL is unset or not a bare https origin; stored without a trailing slash. */
+    readonly mediaBaseUrl: Option.Option<string>;
   }
 >() {}
 
@@ -40,11 +44,19 @@ function parseEncryptionKey(value: string | undefined): Option.Option<Uint8Array
   return Option.some(Uint8Array.from(atob(value), (char) => char.charCodeAt(0)));
 }
 
+function parseMediaBaseUrl(value: string | undefined): Option.Option<string> {
+  if (value === undefined || /[?#]/.test(value) || !URL.canParse(value)) return Option.none();
+  const url = new URL(value);
+  const bare = url.protocol === "https:" && url.pathname === "/" && url.username === "" && url.password === "";
+  return bare ? Option.some(url.origin) : Option.none();
+}
+
 export const ConfigLive = (env: Env) =>
   Layer.succeed(Config, {
     sessionTtlMs: 7 * 24 * 60 * 60 * 1000,
     encryptionKey: parseEncryptionKey(env.ENCRYPTION_KEY),
     bootstrapToken: env.SUPERADMIN_BOOTSTRAP_TOKEN ?? "",
+    mediaBaseUrl: parseMediaBaseUrl(env.MEDIA_BASE_URL),
   });
 
 export class Crypto extends Context.Tag("25pmm/Crypto")<
@@ -58,6 +70,9 @@ export class Crypto extends Context.Tag("25pmm/Crypto")<
     readonly decrypt: (key: Uint8Array, stored: string, aad: string) => Effect.Effect<Option.Option<string>>;
     /** False for a wrong signature and for text that is not a base64 SHA-256 digest. */
     readonly hmacSha256Verify: (secret: string, signatureBase64: string, body: ArrayBuffer) => Effect.Effect<boolean>;
+    readonly hmacSha256: (key: Uint8Array, text: string) => Effect.Effect<Uint8Array>;
+    /** Constant time. */
+    readonly hmacSha256Check: (key: Uint8Array, signature: Uint8Array, text: string) => Effect.Effect<boolean>;
   }
 >() {}
 
@@ -65,6 +80,8 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 const importAesKey = (key: Uint8Array) => crypto.subtle.importKey("raw", key, "AES-GCM", false, ["encrypt", "decrypt"]);
+
+const importHmacKey = (key: Uint8Array, usage: "sign" | "verify") => crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, [usage]);
 
 const BASE64_SHA256_DIGEST = /^[A-Za-z0-9+/]{43}=$/;
 
@@ -118,7 +135,12 @@ export const CryptoLive = Layer.succeed(Crypto, {
       const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
       return crypto.subtle.verify("HMAC", key, signature, body);
     }),
+  hmacSha256: (key, text) => Effect.promise(async () => new Uint8Array(await crypto.subtle.sign("HMAC", await importHmacKey(key, "sign"), new TextEncoder().encode(text)))),
+  hmacSha256Check: (key, signature, text) =>
+    Effect.promise(async () => crypto.subtle.verify("HMAC", await importHmacKey(key, "verify"), signature, new TextEncoder().encode(text))),
 });
+
+export type ByteRange = { readonly offset: number; readonly length: number };
 
 /** length_mismatch: the body did not match its declared size. unavailable: any other storage failure. */
 export class BucketFailure extends Data.TaggedError("BucketFailure")<{ readonly reason: "length_mismatch" | "unavailable" }> {}
@@ -129,6 +151,8 @@ export class Bucket extends Context.Tag("25pmm/Bucket")<
     readonly put: (key: string, body: ReadableStream<Uint8Array>, size: number, contentType: string) => Effect.Effect<void, BucketFailure>;
     /** None when the object does not exist. */
     readonly head: (key: string) => Effect.Effect<Option.Option<number>, BucketFailure>;
+    /** None when the object does not exist; a range reads only those bytes. */
+    readonly get: (key: string, range?: ByteRange) => Effect.Effect<Option.Option<ReadableStream<Uint8Array>>, BucketFailure>;
   }
 >() {}
 
@@ -168,6 +192,11 @@ export const BucketLive = (bucket: R2Bucket) =>
         try: async () => Option.fromNullable((await bucket.head(key))?.size),
         catch: () => new BucketFailure({ reason: "unavailable" }),
       }),
+    get: (key, range) =>
+      Effect.tryPromise({
+        try: async () => Option.fromNullable((await bucket.get(key, range === undefined ? undefined : { range }))?.body),
+        catch: () => new BucketFailure({ reason: "unavailable" }),
+      }),
   });
 
 export type DispatchMessage = { readonly jobId: string; readonly delaySeconds: number };
@@ -204,7 +233,7 @@ export type CredentialCheck =
 
 export type LineProfile = { readonly displayName: string; readonly pictureUrl: string | null };
 
-/** The stored snapshot of a job; IMAGE and VIDEO values are stored R2 keys and go to LINE as stored. */
+/** What goes to LINE: IMAGE and VIDEO values are https URLs by now, never R2 keys. */
 export type PushMessage = {
   readonly messageType: "TEXT" | "IMAGE" | "VIDEO" | "FLEX";
   readonly content: string;
