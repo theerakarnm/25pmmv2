@@ -368,9 +368,9 @@ describe("consumer", () => {
 
 describe("media references", () => {
   const OWN = "org-a/00000000-0000-4000-8000-0000000000aa.png";
-  const withoutMediaBaseUrl = async <T>(act: () => Promise<T>): Promise<T> => {
+  const withMediaBaseUrl = async <T>(value: string | undefined, act: () => Promise<T>): Promise<T> => {
     const kept = env;
-    env = { ...local.env, ENCRYPTION_KEY, DISPATCH_QUEUE: kept.DISPATCH_QUEUE };
+    env = { ...local.env, ENCRYPTION_KEY, DISPATCH_QUEUE: kept.DISPATCH_QUEUE, ...(value === undefined ? {} : { MEDIA_BASE_URL: value }) };
     try {
       return await act();
     } finally {
@@ -380,22 +380,34 @@ describe("media references", () => {
 
   test("a legacy https URL goes to LINE unchanged, and so do TEXT and FLEX, without MEDIA_BASE_URL", async () => {
     await seedJob({ id: "image", type: "IMAGE", content: "https://legacy.test/a.png" });
+    await seedJob({ id: "video", type: "VIDEO", content: "https://legacy.test/v.mp4", preview: "https://legacy.test/p.jpg" });
     await seedJob({ id: "text" });
-    await withoutMediaBaseUrl(async () => {
-      await deliver({ jobId: "image" });
-      await deliver({ jobId: "text" });
+    await seedJob({ id: "flex", type: "FLEX", content: "{}" });
+    await withMediaBaseUrl(undefined, async () => {
+      for (const id of ["image", "video", "text", "flex"]) await deliver({ jobId: id });
     });
-    expect(pushes.map((p) => [p.message.content, p.message.previewUrl])).toEqual([["https://legacy.test/a.png", null], ["snapshot text", null]]);
+    expect(pushes.map((p) => [p.message.content, p.message.previewUrl])).toEqual([
+      ["https://legacy.test/a.png", null],
+      ["https://legacy.test/v.mp4", "https://legacy.test/p.jpg"],
+      ["snapshot text", null],
+      ["{}", null],
+    ]);
     expect((await job("image")).status).toBe("SENT");
   });
 
-  test("an upload key of the clinic becomes a signed link under MEDIA_BASE_URL", async () => {
+  test("an upload key of the clinic becomes exactly the public URL under MEDIA_BASE_URL", async () => {
     await seedJob({ type: "IMAGE", content: OWN });
     await deliver({ jobId: JOB });
-    expect(pushes[0]!.message.content).toMatch(new RegExp(`^${MEDIA_BASE_URL}/media/${OWN}\\?expires=\\d+&signature=[A-Za-z0-9_-]{43}$`));
+    expect(pushes[0]!.message.content).toBe(`${MEDIA_BASE_URL}/${OWN}`);
   });
 
-  test("a redelivery of the same job sends the same link under the same retry key", async () => {
+  test("a video preview that is an upload key becomes exactly the public URL", async () => {
+    await seedJob({ type: "VIDEO", content: "https://legacy.test/v.mp4", preview: OWN });
+    await deliver({ jobId: JOB });
+    expect(pushes[0]!.message.previewUrl).toBe(`${MEDIA_BASE_URL}/${OWN}`);
+  });
+
+  test("a redelivery of the same job sends the same URL under the same retry key", async () => {
     await seedJob({ type: "IMAGE", content: OWN });
     await deliver({ jobId: JOB });
     now += 5 * MINUTE;
@@ -424,13 +436,22 @@ describe("media references", () => {
     expect(pushes).toHaveLength(0);
   });
 
-  test("retries instead of sending a raw key when MEDIA_BASE_URL is missing", async () => {
+  test.each([
+    ["unset", undefined],
+    ["has a path", "https://media.test/sub"],
+    ["has a trailing slash", "https://media.test/"],
+    ["is not https", "http://media.test"],
+    ["has userinfo", "https://user@media.test"],
+  ])("retries then dead-letters instead of sending a raw key when MEDIA_BASE_URL %s", async (_name, value) => {
     await seedJob({ type: "IMAGE", content: OWN });
-    const delivered = await withoutMediaBaseUrl(() => deliver({ jobId: JOB }));
+    const delivered = await withMediaBaseUrl(value, () => deliver({ jobId: JOB }));
     expect(delivered.acked).toBe(0);
     expect(delivered.retried).toHaveLength(1);
     expect(pushes).toHaveLength(0);
     expect((await job()).status).toBe("QUEUED");
+
+    await dead({ jobId: JOB });
+    expect((await job()).status).toBe("FAILED");
   });
 });
 

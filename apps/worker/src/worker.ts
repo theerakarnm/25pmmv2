@@ -8,7 +8,6 @@ import { consumeDeadLetter, consumeDispatchMessage, dispatchCron, logAlert, type
 import { HistoryGroupLive } from "./history.ts";
 import { consumeEventMessage } from "./line-events.ts";
 import { LineWebhookGroupLive } from "./line-webhook.ts";
-import { serveMedia } from "./media.ts";
 import { PatientsGroupLive } from "./patients.ts";
 import { ProtocolsGroupLive } from "./protocols.ts";
 import { UploadsGroupLive } from "./uploads.ts";
@@ -60,10 +59,7 @@ export function makeHandler(
     Layer.provide(BootstrapAuthenticationLive),
     Layer.provide(servicesLayer(env, lineClient, bucket, clock)),
   );
-  const api = HttpApiBuilder.toWebHandler(Layer.mergeAll(apiLayer, HttpServer.layerContext)).handler;
-  const services = servicesLayer(env, lineClient, bucket, clock);
-  // Media links carry their own signature, so they are served before the session-authenticated API.
-  return (request) => (new URL(request.url).pathname.startsWith("/media/") ? Effect.runPromise(serveMedia(request).pipe(Effect.provide(services))) : api(request));
+  return HttpApiBuilder.toWebHandler(Layer.mergeAll(apiLayer, HttpServer.layerContext)).handler;
 }
 
 const handlers = new WeakMap<Env, WebHandler>();

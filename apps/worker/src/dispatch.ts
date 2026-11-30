@@ -188,7 +188,7 @@ function sendLeased(jobId: string, attempts: number, job: PushMessage & { readon
     }
     const recipient = (yield* findRecipient(job.userProtocolId))[0];
     if (recipient === undefined) return yield* Effect.die(new Error("recipient row is missing"));
-    const message = yield* resolveMedia(job, recipient.organizationId, job.scheduledAt);
+    const message = yield* resolveMedia(job, recipient.organizationId);
     if (Option.isNone(message)) {
       yield* settleLeased(jobId, { status: "FAILED", lastError: "invalid media reference" });
       return ack;
