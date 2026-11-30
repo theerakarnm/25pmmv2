@@ -37,15 +37,15 @@ Do not use `@line/bot-sdk`.
 ## Configuration
 
 `MEDIA_BASE_URL` is not a secret.
-It is the bare https origin of this Worker, for example `https://25pmm.example.com`: no path, query, or credentials.
+It is the public https origin of the storage bucket, for example `https://media.example.com`.
+It has no path and no trailing slash.
+The storage domain must be public.
+This code does not make the bucket public.
 Set it as a Worker var per environment.
 Without it, IMAGE and VIDEO jobs that use uploaded files retry and then dead-letter.
 Messages with legacy https media, TEXT, and FLEX still send.
 
-Uploaded media stays private in R2.
-LINE gets signed links `<origin>/media/<orgId>/<file>?expires=...&signature=...`, valid for 30 days after the job's scheduled time (at least 24 hours from the send).
-The signing key derives from `ENCRYPTION_KEY`.
-Rotating `ENCRYPTION_KEY` breaks media links that were already sent.
+LINE gets `<origin>/<orgId>/<file>`.
 
 ## Layout, later
 
