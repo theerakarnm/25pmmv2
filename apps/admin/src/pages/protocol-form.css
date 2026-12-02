@@ -1,0 +1,94 @@
+.pform { --pform-cell-empty: #eef1f6; max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+.pform select, .pform textarea, .pform input { font-family: inherit; }
+.pform-muted { color: var(--muted); }
+.pform-num { font-variant-numeric: tabular-nums; }
+.pform-head { min-width: 0; }
+.pform-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; font-size: 14px; font-weight: 600; text-decoration: none; }
+.pform-title { margin: 0; font-size: 30px; line-height: 1.3; font-weight: 700; letter-spacing: -0.01em; color: var(--primary); }
+.pform-subtitle { margin: 4px 0 0; font-size: 15px; color: var(--muted); line-height: 1.6; }
+
+.pform-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 24px; align-items: start; }
+.pform-left, .pform-right { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.pform-right { gap: 16px; }
+.pform-card { background: var(--surface); border: 1px solid var(--border); border-radius: 24px; box-shadow: 0 8px 24px var(--scrim-shadow); padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.pform-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pform-title-row { display: flex; align-items: baseline; gap: 10px; }
+.pform-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pform-h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; }
+.pform-headline { font-size: 14px; font-weight: 600; color: var(--primary); }
+.pform-days { width: 140px; }
+.pform-date { max-width: 220px; }
+.pform-textarea { resize: vertical; line-height: 1.6; }
+.pform-mono { font-family: ui-monospace, "IBM Plex Mono", SFMono-Regular, Menlo, monospace; font-size: 13px; white-space: pre; overflow: auto; }
+.pform-flabel { font-size: 14px; font-weight: 600; line-height: 1.5; }
+.pform-msg-lines { display: flex; flex-direction: column; gap: 4px; }
+.pform-error { margin: 0; font-size: 13px; line-height: 1.5; color: var(--danger); }
+
+.pform-btn-ghost { background: transparent; color: var(--ink); }
+.pform-btn-ghost:hover:not(:disabled) { background: var(--hover); }
+.pform-icon-btn { color: var(--muted); }
+.pform-icon-btn:hover { color: var(--ink); }
+.pform-link-btn { border: 0; background: none; padding: 12px 2px; margin: -12px 0; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
+
+.pform-ov { display: flex; flex-direction: column; gap: 8px; }
+.pform-ov-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; align-items: center; }
+.pform-ov-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; line-height: 1.4; min-width: 0; white-space: nowrap; }
+/* Only the icon shows in the narrow label column; the chip text stays for screen readers. */
+.pform-ov-label .type-chip { font-size: 0; gap: 0; padding: 4px; }
+.pform-cells { display: grid; gap: 2px; }
+.pform-cell { height: 18px; border-radius: 4px; background: var(--pform-cell-empty); }
+.pform-cell-on { background: var(--primary); }
+.pform-axis-label { font-size: 11px; color: var(--muted); }
+.pform-tick { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.pform-skeleton { display: flex; flex-direction: column; gap: 8px; }
+.pform-skeleton-row { height: 18px; border-radius: 4px; background: var(--skeleton); }
+.pform-inline-alert { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: var(--danger-bg); color: var(--danger); font-size: 14px; }
+
+.pform-msg { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 8px 24px var(--scrim-shadow); padding: 12px 12px 12px 16px; display: flex; flex-direction: column; gap: 16px; }
+.pform-msg-head { display: flex; align-items: center; gap: 12px; }
+.pform-msg-num { width: 32px; height: 32px; border-radius: 9999px; background: var(--primary); color: #fff; font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.pform-msg-toggle { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 0; background: none; padding: 0; min-height: 44px; text-align: left; cursor: pointer; font: inherit; color: var(--ink); }
+.pform-msg-title { font-weight: 700; font-size: 16px; }
+.pform-msg-summary { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.pform-msg-preview { margin: 0 8px 4px 44px; font-size: 14px; color: var(--muted); line-height: 1.6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pform-msg-body { display: flex; flex-direction: column; gap: 18px; padding: 0 8px 12px 44px; }
+.pform-msg-body[hidden] { display: none; }
+.pform-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.pform-time { display: flex; align-items: center; gap: 8px; }
+.pform-time .ctl { width: 88px; }
+.pform-colon { font-weight: 700; color: var(--muted); }
+.pform-until { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pform-until > select, .pform-until > input { flex: 1 1 140px; min-width: 0; width: auto; }
+.pform-times { display: flex; align-items: center; gap: 8px; flex-shrink: 0; font-size: 14px; }
+.pform-times-input { width: 72px; text-align: center; }
+
+.pform-file { display: flex; align-items: center; gap: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; background: #fafbfe; }
+.pform-file-icon { width: 72px; height: 72px; border-radius: 12px; background: var(--pill-blue-bg); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.pform-file-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.pform-file-name { font-weight: 600; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.pform-drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 20px; border: 1.5px dashed #9fb3e6; border-radius: 16px; background: #f5f8ff; text-align: center; }
+.pform-drop-active { background: var(--nav-active); border-color: var(--accent); }
+.pform-drop-icon { color: var(--accent); display: inline-flex; }
+.pform-drop-text { font-size: 14px; font-weight: 600; line-height: 1.5; }
+
+.pform-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.pform-save-status { margin: 0 auto 0 0; font-size: 14px; color: var(--muted); }
+.pform-save-error { order: -1; flex-basis: 100%; margin: 0; font-size: 14px; color: var(--danger); background: var(--danger-bg); border-radius: 12px; padding: 10px 14px; }
+
+.pform-toast-region { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 32px); pointer-events: none; }
+.pform-toast { pointer-events: auto; display: flex; align-items: center; gap: 16px; padding: 8px 8px 8px 20px; border-radius: 9999px; background: #060d33; color: #fff; box-shadow: 0 22px 48px rgba(6, 24, 121, 0.2), 0 4px 12px rgba(6, 24, 121, 0.12); font-size: 14px; }
+.pform-toast-text { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.btn.pform-toast-undo { background: #fff; color: var(--primary); }
+.pform-toast-close { color: #b4b6c2; }
+.pform-toast-close:hover { background: rgba(255, 255, 255, 0.12); color: #fff; }
+.pform-state-icon-info { background: var(--pill-blue-bg); color: var(--primary); }
+
+@media (max-width: 767px) {
+  .pform-cols { grid-template-columns: minmax(0, 1fr); }
+  .pform-pair { grid-template-columns: minmax(0, 1fr); }
+  .pform-msg-body { padding: 0 4px 12px 0; }
+  .pform-msg-preview { margin-left: 0; }
+  .pform-card { padding: 20px 16px; }
+  .pform-ov-row { grid-template-columns: 96px minmax(0, 1fr); }
+  .pform-toast-text { white-space: normal; }
+}
