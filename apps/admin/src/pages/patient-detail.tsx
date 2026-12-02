@@ -18,6 +18,54 @@ import "./patients.css";
 const UNDO_WINDOW_MS = 8000;
 
 type Removal = "waiting" | "sending";
+type RemovalOutcome = "ok" | "unauthorized" | "failed";
+
+// What a mounted page needs to hear about a removal. It is null while no page for that patient is on screen.
+type RemovalListener = {
+  readonly sending: (applicationId: string) => void;
+  readonly finished: (applicationId: string, outcome: RemovalOutcome) => void;
+};
+
+type ScheduledRemoval = {
+  readonly patientId: string;
+  phase: Removal;
+  timer: number;
+  listener: RemovalListener | null;
+};
+
+// Lives at module level on purpose: leaving the page is not Undo, so the DELETE must still fire after the page unmounts.
+const scheduledRemovals = new Map<string, ScheduledRemoval>();
+
+function scheduleRemoval(patientId: string, applicationId: string, listener: RemovalListener) {
+  if (scheduledRemovals.has(applicationId)) return;
+  const timer = window.setTimeout(() => void sendRemoval(applicationId), UNDO_WINDOW_MS);
+  scheduledRemovals.set(applicationId, { patientId, phase: "waiting", timer, listener });
+}
+
+function cancelRemoval(applicationId: string) {
+  const scheduled = scheduledRemovals.get(applicationId);
+  if (scheduled === undefined || scheduled.phase !== "waiting") return;
+  clearTimeout(scheduled.timer);
+  scheduledRemovals.delete(applicationId);
+}
+
+async function sendRemoval(applicationId: string) {
+  const scheduled = scheduledRemovals.get(applicationId);
+  if (scheduled === undefined) return;
+  scheduled.phase = "sending";
+  scheduled.listener?.sending(applicationId);
+  const result = await request(`/applications/${encodeURIComponent(applicationId)}`, { method: "DELETE" });
+  scheduledRemovals.delete(applicationId);
+  scheduled.listener?.finished(applicationId, result.kind);
+}
+
+function removalsForPatient(patientId: string): ReadonlyMap<string, Removal> {
+  const found = new Map<string, Removal>();
+  for (const [applicationId, scheduled] of scheduledRemovals) {
+    if (scheduled.patientId === patientId) found.set(applicationId, scheduled.phase);
+  }
+  return found;
+}
 type LoadState = { readonly kind: "loading" } | { readonly kind: "error" } | { readonly kind: "ready" };
 
 export function PatientDetail() {
@@ -38,8 +86,7 @@ function DetailPage({ id, zone }: { readonly id: string; readonly zone: string }
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Application | null>(null);
   const [editing, setEditing] = useState<Application | null>(null);
-  const timers = useRef(new Map<string, number>());
-  const alive = useRef(false);
+  const listener = useRef<RemovalListener | null>(null);
 
   async function reload() {
     const isCurrent = begin();
@@ -50,7 +97,7 @@ function DetailPage({ id, zone }: { readonly id: string; readonly zone: string }
     const parsed = result.kind === "ok" ? parsePatientDetail(result.body) : null;
     if (parsed === null) return setState({ kind: "error" });
     setDetail(parsed);
-    setRemovals((current) => new Map([...current].filter(([, removal]) => removal === "waiting")));
+    setRemovals(removalsForPatient(id));
     setState({ kind: "ready" });
   }
 
@@ -61,13 +108,29 @@ function DetailPage({ id, zone }: { readonly id: string; readonly zone: string }
   }
 
   useEffect(() => {
-    alive.current = true;
+    const mine: RemovalListener = {
+      sending: (applicationId) => setRemoval(applicationId, "sending"),
+      finished: (applicationId, outcome) => {
+        if (outcome === "unauthorized") return signedOut();
+        if (outcome === "failed") {
+          setRemoval(applicationId, null);
+          setRemoveError("Couldn't remove the protocol. Check the internet connection and try again.");
+        }
+        void reload();
+      },
+    };
+    listener.current = mine;
+    // A removal still counting down from an earlier visit to this patient shows its Undo again.
+    for (const scheduled of scheduledRemovals.values()) {
+      if (scheduled.patientId === id) scheduled.listener = mine;
+    }
+    setRemovals(removalsForPatient(id));
     void reload();
-    const pending = timers.current;
     return () => {
-      alive.current = false;
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
+      listener.current = null;
+      for (const scheduled of scheduledRemovals.values()) {
+        if (scheduled.listener === mine) scheduled.listener = null;
+      }
     };
   }, [id]);
 
@@ -83,27 +146,14 @@ function DetailPage({ id, zone }: { readonly id: string; readonly zone: string }
   function startRemoval(application: Application) {
     setConfirming(null);
     setRemoveError(null);
+    if (listener.current === null) return;
+    scheduleRemoval(id, application.id, listener.current);
     setRemoval(application.id, "waiting");
-    timers.current.set(application.id, window.setTimeout(() => void sendRemoval(application.id), UNDO_WINDOW_MS));
   }
 
   function undoRemoval(applicationId: string) {
-    clearTimeout(timers.current.get(applicationId));
-    timers.current.delete(applicationId);
+    cancelRemoval(applicationId);
     setRemoval(applicationId, null);
-  }
-
-  async function sendRemoval(applicationId: string) {
-    timers.current.delete(applicationId);
-    setRemoval(applicationId, "sending");
-    const result = await request(`/applications/${encodeURIComponent(applicationId)}`, { method: "DELETE" });
-    if (!alive.current) return;
-    if (result.kind === "unauthorized") return signedOut();
-    if (result.kind === "failed") {
-      setRemoval(applicationId, null);
-      setRemoveError("Couldn't remove the protocol. Check the internet connection and try again.");
-    }
-    void reload();
   }
 
   if (detail === null) {
