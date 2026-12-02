@@ -4,10 +4,12 @@
   "workspaces": ["packages/*", "apps/worker", "apps/admin"],
   "scripts": {
     "test": "TZ=UTC bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "journey": "bun run --cwd apps/admin build && TZ=UTC bun test ./apps/admin/journey/admin.journey.ts"
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "playwright-core": "1.60.0",
     "typescript": "7.0.2"
   }
 }
