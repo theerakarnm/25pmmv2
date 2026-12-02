@@ -54,6 +54,7 @@ type Row = Record<string, unknown>;
 type Page = { items: Row[]; nextCursor: string | null };
 type Detail = {
   patient: Row;
+  historyCount: number;
   applications: Row[];
   history: Page;
 };
@@ -102,7 +103,7 @@ describe("GET /patients/:id", () => {
 
     expect(response.status).toBe(200);
     const body = (await response.json()) as Detail;
-    expect(body.patient).toEqual({ id: "patient-a", displayName: "Line patient-a", pictureUrl: null, customName: "Somchai", status: "ACTIVE" });
+    expect(body.patient).toEqual({ id: "patient-a", displayName: "Line patient-a", pictureUrl: null, customName: "Somchai", status: "ACTIVE", createdAt: 1000 });
     expect(body.applications).toEqual([
       { id: "app-3", protocolId: "knee", protocolName: "Knee", status: "ACTIVE", appliedAt: NOW, expiresAt: NOW + HOUR, day: 1, durationDays: 1, nextSendAt: NOW },
       {
@@ -120,6 +121,24 @@ describe("GET /patients/:id", () => {
     ]);
     expect(ids(body.history.items)).toEqual(["j-a1-queued", "j-a1-next", "j-a2-pending", "j-a1-sent", "j-a3-now", "j-a1-skip", "j-a1-past"]);
     expect(body.history.nextCursor).toBeNull();
+    expect(body.historyCount).toBe(7);
+  });
+
+  test("historyCount counts every reachable job of the patient, not the first page", async () => {
+    const db = local.env.DB;
+    await seedApplication(db, "app-a", "patient-a", "knee");
+    await seedApplication(db, "app-b", "patient-b", "protocol-b");
+    await seedUser(db, "org-a", "patient-a2");
+    await seedApplication(db, "app-a2", "patient-a2", "knee");
+    await seedJob(db, "j-a2", "app-a2", NOW);
+    for (let n = 0; n < 25; n += 1) await seedJob(db, `j-a-${n}`, "app-a", NOW - n * HOUR);
+    await seedJob(db, "j-a-future", "app-a", BKK_END);
+    await seedJob(db, "j-b", "app-b", NOW);
+
+    const body = (await (await call("GET", "/patients/patient-a", staffA)).json()) as Detail;
+
+    expect(body.historyCount).toBe(25);
+    expect(body.history.items).toHaveLength(20);
   });
 
   test("a cancelled application has no next send even with a pending job", async () => {
@@ -136,6 +155,7 @@ describe("GET /patients/:id", () => {
 
     expect(body.applications).toEqual([]);
     expect(body.history).toEqual({ items: [], nextCursor: null });
+    expect(body.historyCount).toBe(0);
   });
 
   test("an unknown patient and another clinic's patient are both 404", async () => {
