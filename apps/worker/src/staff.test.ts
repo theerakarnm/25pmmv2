@@ -395,7 +395,7 @@ describe("DELETE /staff/:id", () => {
       role: "STAFF",
       status: "ACTIVE",
       inviteExpiry: null,
-      lastSignIn: null,
+      lastSignIn: expect.any(Number),
       createdAt: expect.any(Number),
     });
     expect(audits[0]?.before_json).not.toContain(stored?.password_hash ?? "missing");

@@ -1,0 +1,55 @@
+.settings-page { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+.settings-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; }
+.settings-head-text { min-width: 0; }
+.settings-subtitle { margin: 4px 0 0; font-size: 15px; color: var(--muted); line-height: 1.6; }
+.settings-tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--border); }
+.settings-tabs a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 4px; font-size: 15px; font-weight: 600; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; }
+.settings-tabs a[aria-current="page"] { color: var(--primary); font-weight: 700; border-bottom-color: var(--primary); }
+
+.settings-body { max-width: 920px; width: 100%; display: flex; flex-direction: column; gap: 24px; }
+.settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 28px; display: flex; flex-direction: column; gap: 20px; }
+.settings-card-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.settings-card-title { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.settings-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.settings-inline > .ctl { flex: 1; min-width: 0; width: auto; }
+.settings-mono { font-family: "IBM Plex Mono", ui-monospace, monospace; }
+.settings-readonly { background: var(--page); font-size: 14px; }
+.settings-quiet { border-color: var(--border); }
+.settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap; }
+.settings-actions-help { margin-right: auto; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.staff-header { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.staff-invite { display: flex; flex-direction: column; gap: 10px; }
+.staff-invite-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 130px auto; gap: 12px; align-items: end; }
+.staff-invite-link { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.staff-columns, .staff-row { display: grid; grid-template-columns: minmax(0, 2.4fr) 140px 110px minmax(0, 1.2fr) minmax(0, 1.4fr); gap: 12px; align-items: center; }
+.staff-columns { margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.staff-cell { min-width: 0; }
+.staff-person { display: flex; align-items: center; gap: 12px; }
+.staff-person-text { display: flex; flex-direction: column; min-width: 0; }
+.staff-person-name { font-weight: 700; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.staff-person-email { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.staff-role-select { width: 130px; border-radius: 9999px; font-weight: 600; }
+.staff-last { font-size: 14px; }
+.staff-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.staff-remove { color: var(--danger); border-color: var(--danger); }
+.staff-remove:hover { background: var(--danger-bg); }
+.staff-confirm { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: var(--danger-bg); color: var(--danger); border-radius: 12px; padding: 10px 14px; }
+.staff-confirm p { margin: 0; font-size: 14px; }
+.staff-confirm-actions { display: flex; gap: 8px; }
+.staff-hints { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.staff-hint { padding: 16px 20px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); }
+.staff-hint-title { margin: 0 0 4px; font-weight: 700; font-size: 14px; }
+
+@media (max-width: 767px) {
+  .settings-card { padding: 20px; }
+  .settings-grid, .staff-hints { grid-template-columns: 1fr; }
+  .staff-invite-row { grid-template-columns: 1fr; }
+  .staff-invite-row .btn { width: 100%; }
+  .staff-columns { display: none; }
+  .staff-row { grid-template-columns: 1fr 1fr; }
+  .staff-person, .staff-last { grid-column: 1 / -1; }
+  .staff-actions { grid-column: 1 / -1; justify-content: flex-start; }
+}

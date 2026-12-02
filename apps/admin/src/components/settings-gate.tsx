@@ -12,5 +12,5 @@ export function SettingsGate() {
       </section>
     );
   }
-  return <Outlet />;
+  return <Outlet context={session} />;
 }
