@@ -162,8 +162,9 @@ describe("POST /staff", () => {
 });
 
 describe("GET /staff", () => {
-  test("lists exactly id, email, name, role and status of the caller's clinic only", async () => {
+  test("lists exactly id, email, name, role, status, last sign-in and creation time of the caller's clinic only", async () => {
     const invited = await invite(adminA, "nok@clinic.test");
+    await exec("UPDATE staff_users SET last_sign_in = 5000 WHERE id = 'staff-a'");
 
     const response = await call("GET", "/staff", { cookie: adminA });
 
@@ -171,9 +172,9 @@ describe("GET /staff", () => {
     const rows = ((await response.json()) as { id: string }[]).sort((left, right) => left.id.localeCompare(right.id));
     expect(rows).toEqual(
       [
-        { id: "admin-a", email: "admin-a@clinic.test", name: "admin-a", role: "ADMIN", status: "ACTIVE" },
-        { id: "staff-a", email: "staff-a@clinic.test", name: "staff-a", role: "STAFF", status: "ACTIVE" },
-        { id: invited.id, email: "nok@clinic.test", name: "New Person", role: "STAFF", status: "INVITED" },
+        { id: "admin-a", email: "admin-a@clinic.test", name: "admin-a", role: "ADMIN", status: "ACTIVE", lastSignIn: null, createdAt: 1000 },
+        { id: "staff-a", email: "staff-a@clinic.test", name: "staff-a", role: "STAFF", status: "ACTIVE", lastSignIn: 5000, createdAt: 1000 },
+        { id: invited.id, email: "nok@clinic.test", name: "New Person", role: "STAFF", status: "INVITED", lastSignIn: null, createdAt: expect.any(Number) },
       ].sort((left, right) => left.id.localeCompare(right.id)),
     );
   });
@@ -394,7 +395,7 @@ describe("DELETE /staff/:id", () => {
       role: "STAFF",
       status: "ACTIVE",
       inviteExpiry: null,
-      lastSignIn: null,
+      lastSignIn: expect.any(Number),
       createdAt: expect.any(Number),
     });
     expect(audits[0]?.before_json).not.toContain(stored?.password_hash ?? "missing");

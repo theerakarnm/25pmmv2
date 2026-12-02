@@ -27,6 +27,7 @@ const patientColumns = {
   pictureUrl: users.pictureUrl,
   customName: users.customName,
   status: users.status,
+  createdAt: users.createdAt,
 };
 
 const countOf = (condition: SQL) => sql<number>`coalesce(sum(${condition}), 0)`;

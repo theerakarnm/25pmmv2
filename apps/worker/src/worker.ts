@@ -123,8 +123,42 @@ export function makeScheduledHandler(clock: Layer.Layer<Clock> = ClockLive): (co
     Effect.runPromise(dispatchCron(env.DB).pipe(Effect.provide(servicesLayer(env, LineClientLive(lineFetch), BucketLive(env.BUCKET), clock))));
 }
 
+// Optional because Env is generated and existing callers (tests) pass a plain Env; the deployed Worker always has it.
+type AppEnv = Env & { readonly ASSETS?: Fetcher };
+
+type Route = "assets" | "api";
+
+// fetch() from the SPA never sends Sec-Fetch-Mode: navigate, so API GETs like /patients stay on the API.
+function routeRequest(request: Request): Route {
+  if (request.method !== "GET" && request.method !== "HEAD") return "api";
+  if (request.headers.get("sec-fetch-mode") === "navigate") return "assets";
+  if (request.headers.get("accept")?.includes("text/html") === true) return "assets";
+  const { pathname } = new URL(request.url);
+  return pathname.startsWith("/assets/") || pathname === "/favicon.ico" ? "assets" : "api";
+}
+
+// Responses may be immutable, so copy them. The same URL serves the shell or the API, so caches must key on both headers.
+function withVary(response: Response, route: Route): Response {
+  const headers = new Headers(response.headers);
+  headers.set("vary", "Sec-Fetch-Mode, Accept");
+  if (route === "api" && !headers.has("cache-control")) headers.set("cache-control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+async function serve(request: Request, env: AppEnv): Promise<Response> {
+  const route = routeRequest(request);
+  if (route === "api") return withVary(await handlerFor(env)(request), route);
+  const { ASSETS } = env;
+  if (ASSETS === undefined) {
+    // A deploy without the binding is a configuration bug; falling through to the API would hide it behind JSON 404s.
+    console.error("ASSETS binding missing");
+    return withVary(new Response("Server misconfigured", { status: 500 }), route);
+  }
+  return withVary(await ASSETS.fetch(request), route);
+}
+
 export default {
-  fetch: (request, env) => handlerFor(env)(request),
+  fetch: serve,
   scheduled: makeScheduledHandler(),
   queue: makeQueueHandler(),
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<AppEnv>;

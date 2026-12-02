@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { Effect, Layer } from "effect";
 import { openLocalWorkerEnv, type LocalWorkerEnv } from "./local-d1.ts";
-import worker from "./worker.ts";
+import { Clock } from "./services.ts";
+import worker, { makeHandler } from "./worker.ts";
 
 // python3 -c "import hashlib,base64;b=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode();s=b'0123456789abcdef';print('pbkdf2-sha256\$100000\$%s\$%s'%(b(s),b(hashlib.pbkdf2_hmac('sha256',b'correct-horse-battery',s,100000,32))))"
 const ADMIN_HASH = "pbkdf2-sha256$100000$MDEyMzQ1Njc4OWFiY2RlZg$EeRRL_0eJjNchuYJtnNV223g1evHP_1uWEIvslBdKnU";
@@ -51,7 +53,7 @@ beforeEach(async () => {
   await exec("DELETE FROM staff_users");
   await exec("DELETE FROM organizations");
   await exec(
-    "INSERT INTO organizations (id, name, line_channel_id, line_channel_secret, line_channel_token, key_version, created_at) VALUES ('org1', 'Baan Suk Clinic', 'chan-1', 'FAKE-CIPHERTEXT-SECRET', 'FAKE-CIPHERTEXT-TOKEN', 1, 1000)",
+    "INSERT INTO organizations (id, name, line_channel_id, line_channel_secret, line_channel_token, key_version, created_at, timezone) VALUES ('org1', 'Baan Suk Clinic', 'chan-1', 'FAKE-CIPHERTEXT-SECRET', 'FAKE-CIPHERTEXT-TOKEN', 1, 1000, 'Asia/Tokyo')",
   );
   await seedStaff("staff-admin", "admin@clinic.test", "Somchai Admin", "ADMIN", "ACTIVE", ADMIN_HASH);
   await seedStaff("staff-nurse", "nurse@clinic.test", "Malee Nurse", "STAFF", "ACTIVE", STAFF_HASH);
@@ -123,21 +125,21 @@ describe("logout", () => {
 });
 
 describe("GET /me", () => {
-  test("returns clinic name, staff name and role for an admin", async () => {
+  test("returns clinic name, staff name, role, staff id and clinic timezone for an admin", async () => {
     const cookie = await signIn("admin@clinic.test", ADMIN_PASSWORD);
 
     const response = await get("/me", cookie);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Somchai Admin", role: "ADMIN" });
+    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Somchai Admin", role: "ADMIN", staffId: "staff-admin", timezone: "Asia/Tokyo" });
   });
 
-  test("returns clinic name, staff name and role for a staff member", async () => {
+  test("returns clinic name, staff name, role, staff id and clinic timezone for a staff member", async () => {
     const cookie = await signIn("nurse@clinic.test", STAFF_PASSWORD);
 
     const response = await get("/me", cookie);
 
-    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Malee Nurse", role: "STAFF" });
+    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Malee Nurse", role: "STAFF", staffId: "staff-nurse", timezone: "Asia/Tokyo" });
   });
 
   test("refuses a request with no cookie and reveals none of the profile fields", async () => {
@@ -237,5 +239,36 @@ describe("corrupt stored password hash", () => {
       expect(await response.text()).not.toContain("staff-admin");
       expect(await sessionRows()).toHaveLength(0);
     }
+  });
+});
+
+describe("last sign-in", () => {
+  const NOW = 1_700_000_000_000;
+  const signInAtNow = (body: unknown) =>
+    makeHandler(local.env, undefined, undefined, Layer.succeed(Clock, { nowMs: Effect.succeed(NOW) }))(
+      new Request("https://api.test/sign-in", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    );
+  const lastSignIn = async (id: string) =>
+    (await local.env.DB.prepare("SELECT last_sign_in FROM staff_users WHERE id = ?").bind(id).first<{ last_sign_in: number | null }>())?.last_sign_in;
+
+  test("a successful sign-in stores the clock time for that person only", async () => {
+    expect((await signInAtNow({ email: "admin@clinic.test", password: ADMIN_PASSWORD })).status).toBe(204);
+
+    expect(await lastSignIn("staff-admin")).toBe(NOW);
+    expect(await lastSignIn("staff-nurse")).toBeNull();
+  });
+
+  test("a wrong password, an unknown or invited email, and a corrupt hash leave it null", async () => {
+    await exec("UPDATE staff_users SET password_hash = 'not-a-hash' WHERE id = 'staff-nurse'");
+    const attempts = [
+      { email: "admin@clinic.test", password: "wrong-password" },
+      { email: "nobody@clinic.test", password: ADMIN_PASSWORD },
+      { email: "invited@clinic.test", password: ADMIN_PASSWORD },
+      { email: "nurse@clinic.test", password: STAFF_PASSWORD },
+    ];
+
+    for (const attempt of attempts) await signInAtNow(attempt);
+
+    for (const id of ["staff-admin", "staff-nurse", "staff-invited"]) expect(await lastSignIn(id)).toBeNull();
   });
 });

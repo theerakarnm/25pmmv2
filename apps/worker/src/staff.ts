@@ -158,7 +158,7 @@ export const StaffGroupLive = HttpApiBuilder.group(Api, "staff", (handlers) =>
         const { organizationId } = yield* CurrentStaff;
         return yield* query("listStaff", (db) =>
           db
-            .select({ id: staffUsers.id, email: staffUsers.email, name: staffUsers.name, role: staffUsers.role, status: staffUsers.status })
+            .select({ id: staffUsers.id, email: staffUsers.email, name: staffUsers.name, role: staffUsers.role, status: staffUsers.status, lastSignIn: staffUsers.lastSignIn, createdAt: staffUsers.createdAt })
             .from(staffUsers)
             .where(eq(staffUsers.organizationId, organizationId)),
         );

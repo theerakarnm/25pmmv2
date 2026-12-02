@@ -32,16 +32,18 @@ function findStaffByEmail(email: string) {
   ).pipe(Effect.map((rows) => Option.fromNullable(rows[0])));
 }
 
-function createSession(staffUserId: string) {
+// One batch so a session never exists without the matching last sign-in time.
+function startSession(staffUserId: string, now: number) {
   return Effect.gen(function* () {
     const crypto = yield* Crypto;
     const config = yield* Config;
-    const clock = yield* Clock;
     const token = encodeBase64Url(crypto.randomBytes(SESSION_TOKEN_BYTES));
     const sessionIdHash = yield* hashToken(token);
-    const now = yield* clock.nowMs;
-    yield* query("createSession", (db) =>
-      db.insert(sessions).values({ id: crypto.uuid(), staffUserId, sessionIdHash, expiresAt: now + config.sessionTtlMs }),
+    yield* query("startSession", (db) =>
+      db.batch([
+        db.insert(sessions).values({ id: crypto.uuid(), staffUserId, sessionIdHash, expiresAt: now + config.sessionTtlMs }),
+        db.update(staffUsers).set({ lastSignIn: now }).where(eq(staffUsers.id, staffUserId)),
+      ]),
     );
     return token;
   });
@@ -61,7 +63,8 @@ export function signIn(email: string, password: Redacted.Redacted<string>) {
       return yield* Effect.die(new Error("stored password hash is malformed"));
     }
     if (!(yield* verifyPassword(plain, stored.value))) return yield* new Unauthorized();
-    return yield* createSession(staff.value.id);
+    const now = yield* (yield* Clock).nowMs;
+    return yield* startSession(staff.value.id, now);
   });
 }
 
@@ -78,6 +81,7 @@ export function findStaffBySession(token: string) {
           staffName: staffUsers.name,
           role: staffUsers.role,
           clinicName: organizations.name,
+          timezone: organizations.timezone,
         })
         .from(sessions)
         .innerJoin(staffUsers, eq(sessions.staffUserId, staffUsers.id))
@@ -161,8 +165,8 @@ export const AuthGroupLive = HttpApiBuilder.group(Api, "auth", (handlers) =>
     )
     .handle("me", () =>
       Effect.gen(function* () {
-        const { clinicName, staffName, role } = yield* CurrentStaff;
-        return { clinicName, staffName, role };
+        const { clinicName, staffName, role, staffId, timezone } = yield* CurrentStaff;
+        return { clinicName, staffName, role, staffId, timezone };
       }),
     ),
 );

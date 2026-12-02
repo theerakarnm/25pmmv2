@@ -1,5 +1,8 @@
-import { Effect } from "effect";
-import { Crypto, CryptoLive } from "./services.ts";
+import { Effect, Layer } from "effect";
+import { Clock, Crypto, CryptoLive } from "./services.ts";
+
+/** A clock that never moves, for tests that need a known "today". */
+export const fixedClock = (nowMs: number) => Layer.succeed(Clock, { nowMs: Effect.succeed(nowMs) });
 
 export type Caller = (method: string, path: string, cookie?: string, body?: unknown) => Promise<Response>;
 
