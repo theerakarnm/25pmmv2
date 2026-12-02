@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { Effect, Layer } from "effect";
 import { openLocalWorkerEnv, type LocalWorkerEnv } from "./local-d1.ts";
-import worker from "./worker.ts";
+import { Clock } from "./services.ts";
+import worker, { makeHandler } from "./worker.ts";
 
 // python3 -c "import hashlib,base64;b=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode();s=b'0123456789abcdef';print('pbkdf2-sha256\$100000\$%s\$%s'%(b(s),b(hashlib.pbkdf2_hmac('sha256',b'correct-horse-battery',s,100000,32))))"
 const ADMIN_HASH = "pbkdf2-sha256$100000$MDEyMzQ1Njc4OWFiY2RlZg$EeRRL_0eJjNchuYJtnNV223g1evHP_1uWEIvslBdKnU";
@@ -237,5 +239,36 @@ describe("corrupt stored password hash", () => {
       expect(await response.text()).not.toContain("staff-admin");
       expect(await sessionRows()).toHaveLength(0);
     }
+  });
+});
+
+describe("last sign-in", () => {
+  const NOW = 1_700_000_000_000;
+  const signInAtNow = (body: unknown) =>
+    makeHandler(local.env, undefined, undefined, Layer.succeed(Clock, { nowMs: Effect.succeed(NOW) }))(
+      new Request("https://api.test/sign-in", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    );
+  const lastSignIn = async (id: string) =>
+    (await local.env.DB.prepare("SELECT last_sign_in FROM staff_users WHERE id = ?").bind(id).first<{ last_sign_in: number | null }>())?.last_sign_in;
+
+  test("a successful sign-in stores the clock time for that person only", async () => {
+    expect((await signInAtNow({ email: "admin@clinic.test", password: ADMIN_PASSWORD })).status).toBe(204);
+
+    expect(await lastSignIn("staff-admin")).toBe(NOW);
+    expect(await lastSignIn("staff-nurse")).toBeNull();
+  });
+
+  test("a wrong password, an unknown or invited email, and a corrupt hash leave it null", async () => {
+    await exec("UPDATE staff_users SET password_hash = 'not-a-hash' WHERE id = 'staff-nurse'");
+    const attempts = [
+      { email: "admin@clinic.test", password: "wrong-password" },
+      { email: "nobody@clinic.test", password: ADMIN_PASSWORD },
+      { email: "invited@clinic.test", password: ADMIN_PASSWORD },
+      { email: "nurse@clinic.test", password: STAFF_PASSWORD },
+    ];
+
+    for (const attempt of attempts) await signInAtNow(attempt);
+
+    for (const id of ["staff-admin", "staff-nurse", "staff-invited"]) expect(await lastSignIn(id)).toBeNull();
   });
 });
