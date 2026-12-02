@@ -18,5 +18,5 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true
   },
-  "include": ["packages/*/src", "apps/worker", "scripts/migrate-from-postgres.ts"]
+  "include": ["packages/*/src", "apps/worker", "apps/admin/journey", "scripts/migrate-from-postgres.ts"]
 }
