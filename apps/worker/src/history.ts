@@ -1,5 +1,5 @@
 import { HttpApiBuilder } from "@effect/platform";
-import { and, desc, eq, gte, inArray, lt, min, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lt, min, or } from "drizzle-orm";
 import { Effect } from "effect";
 import { localDayStart, localDaysBetween, type Timezone } from "@25pmm/core/schedule";
 import { protocols, scheduledJobs, userProtocols, users } from "@25pmm/db/schema";
@@ -22,32 +22,36 @@ const patientColumns = {
   pictureUrl: users.pictureUrl,
   customName: users.customName,
   status: users.status,
+  createdAt: users.createdAt,
 };
 
-/** Fetches one row past the limit, which is how a next page is known to exist. */
-function historyStatement(db: Database, input: { readonly organizationId: string; readonly patientId: string; readonly filter: HistoryQuery; readonly now: Date; readonly timezone: Timezone }) {
-  const { organizationId, patientId, filter, now, timezone } = input;
+type HistoryScope = { readonly organizationId: string; readonly patientId: string; readonly filter: HistoryQuery; readonly now: Date; readonly timezone: Timezone };
+
+function historyConditions({ organizationId, patientId, filter, now, timezone }: HistoryScope) {
   const days = rangeDays[filter.range];
   const { cursor } = filter;
+  return and(
+    inOrg(organizationId),
+    eq(userProtocols.userId, patientId),
+    lt(scheduledJobs.scheduledAt, localDayStart(now, 1, timezone).getTime()),
+    days === null ? undefined : gte(scheduledJobs.scheduledAt, localDayStart(now, 1 - days, timezone).getTime()),
+    filter.status === undefined ? undefined : eq(scheduledJobs.status, filter.status),
+    filter.protocolId === undefined ? undefined : eq(userProtocols.protocolId, filter.protocolId),
+    cursor === undefined ? undefined : or(lt(scheduledJobs.scheduledAt, cursor.scheduledAt), and(eq(scheduledJobs.scheduledAt, cursor.scheduledAt), lt(scheduledJobs.id, cursor.jobId))),
+  );
+}
+
+/** Fetches one row past the limit, which is how a next page is known to exist. */
+function historyStatement(db: Database, input: HistoryScope) {
   return db
     .select(jobMessageColumns)
     .from(scheduledJobs)
     .innerJoin(userProtocols, eq(scheduledJobs.userProtocolId, userProtocols.id))
     .innerJoin(users, eq(userProtocols.userId, users.id))
     .innerJoin(protocols, eq(userProtocols.protocolId, protocols.id))
-    .where(
-      and(
-        inOrg(organizationId),
-        eq(userProtocols.userId, patientId),
-        lt(scheduledJobs.scheduledAt, localDayStart(now, 1, timezone).getTime()),
-        days === null ? undefined : gte(scheduledJobs.scheduledAt, localDayStart(now, 1 - days, timezone).getTime()),
-        filter.status === undefined ? undefined : eq(scheduledJobs.status, filter.status),
-        filter.protocolId === undefined ? undefined : eq(userProtocols.protocolId, filter.protocolId),
-        cursor === undefined ? undefined : or(lt(scheduledJobs.scheduledAt, cursor.scheduledAt), and(eq(scheduledJobs.scheduledAt, cursor.scheduledAt), lt(scheduledJobs.id, cursor.jobId))),
-      ),
-    )
+    .where(historyConditions(input))
     .orderBy(desc(scheduledJobs.scheduledAt), desc(scheduledJobs.id))
-    .limit(filter.limit + 1);
+    .limit(input.filter.limit + 1);
 }
 
 function pageOf<Item extends { readonly jobId: string; readonly scheduledAt: number }>(fetched: readonly Item[], limit: number) {
@@ -71,7 +75,8 @@ export const HistoryGroupLive = HttpApiBuilder.group(Api, "history", (handlers) 
         const { organizationId } = yield* CurrentStaff;
         const now = new Date(yield* (yield* Clock).nowMs);
         const timezone = yield* clinicTimezone(organizationId);
-        const [patients, applications, nextSends, fetched] = yield* query("patientDetail", (db) =>
+        const scope = { organizationId, patientId: path.id, filter: FIRST_PAGE, now, timezone };
+        const [patients, applications, nextSends, fetched, totals] = yield* query("patientDetail", (db) =>
           db.batch([
             db.select(patientColumns).from(users).where(and(eq(users.id, path.id), eq(users.organizationId, organizationId))),
             db
@@ -105,7 +110,14 @@ export const HistoryGroupLive = HttpApiBuilder.group(Api, "history", (handlers) 
                 ),
               )
               .groupBy(scheduledJobs.userProtocolId),
-            historyStatement(db, { organizationId, patientId: path.id, filter: FIRST_PAGE, now, timezone }),
+            historyStatement(db, scope),
+            db
+              .select({ count: count() })
+              .from(scheduledJobs)
+              .innerJoin(userProtocols, eq(scheduledJobs.userProtocolId, userProtocols.id))
+              .innerJoin(users, eq(userProtocols.userId, users.id))
+              .innerJoin(protocols, eq(userProtocols.protocolId, protocols.id))
+              .where(historyConditions(scope)),
           ]),
         );
         const [patient] = patients;
@@ -113,6 +125,7 @@ export const HistoryGroupLive = HttpApiBuilder.group(Api, "history", (handlers) 
         const nextSendAt = new Map(nextSends.map((row) => [row.applicationId, row.nextSendAt]));
         return {
           patient,
+          historyCount: totals[0]?.count ?? 0,
           applications: applications.map((application) => ({ ...application, ...applicationDays(application, now, timezone), nextSendAt: nextSendAt.get(application.id) ?? null })),
           history: pageOf(fetched, FIRST_PAGE.limit),
         };

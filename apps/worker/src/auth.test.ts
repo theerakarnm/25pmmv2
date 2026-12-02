@@ -51,7 +51,7 @@ beforeEach(async () => {
   await exec("DELETE FROM staff_users");
   await exec("DELETE FROM organizations");
   await exec(
-    "INSERT INTO organizations (id, name, line_channel_id, line_channel_secret, line_channel_token, key_version, created_at) VALUES ('org1', 'Baan Suk Clinic', 'chan-1', 'FAKE-CIPHERTEXT-SECRET', 'FAKE-CIPHERTEXT-TOKEN', 1, 1000)",
+    "INSERT INTO organizations (id, name, line_channel_id, line_channel_secret, line_channel_token, key_version, created_at, timezone) VALUES ('org1', 'Baan Suk Clinic', 'chan-1', 'FAKE-CIPHERTEXT-SECRET', 'FAKE-CIPHERTEXT-TOKEN', 1, 1000, 'Asia/Tokyo')",
   );
   await seedStaff("staff-admin", "admin@clinic.test", "Somchai Admin", "ADMIN", "ACTIVE", ADMIN_HASH);
   await seedStaff("staff-nurse", "nurse@clinic.test", "Malee Nurse", "STAFF", "ACTIVE", STAFF_HASH);
@@ -123,21 +123,21 @@ describe("logout", () => {
 });
 
 describe("GET /me", () => {
-  test("returns clinic name, staff name and role for an admin", async () => {
+  test("returns clinic name, staff name, role, staff id and clinic timezone for an admin", async () => {
     const cookie = await signIn("admin@clinic.test", ADMIN_PASSWORD);
 
     const response = await get("/me", cookie);
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Somchai Admin", role: "ADMIN" });
+    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Somchai Admin", role: "ADMIN", staffId: "staff-admin", timezone: "Asia/Tokyo" });
   });
 
-  test("returns clinic name, staff name and role for a staff member", async () => {
+  test("returns clinic name, staff name, role, staff id and clinic timezone for a staff member", async () => {
     const cookie = await signIn("nurse@clinic.test", STAFF_PASSWORD);
 
     const response = await get("/me", cookie);
 
-    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Malee Nurse", role: "STAFF" });
+    expect(await response.json()).toEqual({ clinicName: "Baan Suk Clinic", staffName: "Malee Nurse", role: "STAFF", staffId: "staff-nurse", timezone: "Asia/Tokyo" });
   });
 
   test("refuses a request with no cookie and reveals none of the profile fields", async () => {

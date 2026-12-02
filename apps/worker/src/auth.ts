@@ -78,6 +78,7 @@ export function findStaffBySession(token: string) {
           staffName: staffUsers.name,
           role: staffUsers.role,
           clinicName: organizations.name,
+          timezone: organizations.timezone,
         })
         .from(sessions)
         .innerJoin(staffUsers, eq(sessions.staffUserId, staffUsers.id))
@@ -161,8 +162,8 @@ export const AuthGroupLive = HttpApiBuilder.group(Api, "auth", (handlers) =>
     )
     .handle("me", () =>
       Effect.gen(function* () {
-        const { clinicName, staffName, role } = yield* CurrentStaff;
-        return { clinicName, staffName, role };
+        const { clinicName, staffName, role, staffId, timezone } = yield* CurrentStaff;
+        return { clinicName, staffName, role, staffId, timezone };
       }),
     ),
 );

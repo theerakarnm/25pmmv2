@@ -113,6 +113,8 @@ export const StaffListItem = Schema.Struct({
   name: Schema.String,
   role: Schema.Literal(...staffRoles),
   status: Schema.Literal(...staffStatuses),
+  lastSignIn: Schema.NullOr(Schema.Number),
+  createdAt: Schema.Number,
 });
 
 export const SettingsResponse = Schema.Struct({
@@ -164,6 +166,7 @@ export const PatientListItem = Schema.Struct({
   pictureUrl: Schema.NullOr(Schema.String),
   customName: Schema.NullOr(Schema.String),
   status: Schema.Literal(...patientStatuses),
+  createdAt: Schema.Number,
 });
 
 export const PatientsResponse = Schema.Struct({
@@ -178,6 +181,8 @@ export const MeResponse = Schema.Struct({
   clinicName: Schema.String,
   staffName: Schema.String,
   role: Schema.Literal(...staffRoles),
+  staffId: Schema.String,
+  timezone: Schema.Literal(...timezones),
 });
 
 export type CurrentStaffValue = {
@@ -185,6 +190,7 @@ export type CurrentStaffValue = {
   readonly organizationId: string;
   readonly staffName: string;
   readonly clinicName: string;
+  readonly timezone: (typeof timezones)[number];
   readonly role: (typeof staffRoles)[number];
 };
 
@@ -358,6 +364,7 @@ export const HistoryResponse = Schema.Struct({ items: Schema.Array(Schema.Struct
 
 export const PatientDetailResponse = Schema.Struct({
   patient: PatientListItem,
+  historyCount: Schema.Number,
   applications: Schema.Array(
     Schema.Struct({
       id: Schema.String,

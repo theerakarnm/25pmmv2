@@ -69,7 +69,7 @@ async function seedPatient({ id, org = "org-a", display = id, custom = null, sta
 }
 
 type Listing = {
-  patients: { id: string; displayName: string; pictureUrl: string | null; customName: string | null; status: string }[];
+  patients: { id: string; displayName: string; pictureUrl: string | null; customName: string | null; status: string; createdAt: number }[];
   total: number;
   page: number;
   pageSize: number;
@@ -111,6 +111,7 @@ describe("GET /patients", () => {
     await seedPatient({ id: "p2", createdAt: 3 });
     await seedPatient({ id: "p3", createdAt: 3 });
 
+    expect((await list(staffA)).patients.map((patient) => patient.createdAt)).toEqual([3, 3, 1]);
     expect(ids(await list(staffA))).toEqual(["p3", "p2", "p1"]);
     expect(ids(await list(adminA))).toEqual(["p3", "p2", "p1"]);
   });
@@ -184,7 +185,7 @@ describe("PATCH /patients/:id", () => {
     const response = await call("PATCH", "/patients/p1", staffA, { customName: "  Khun Somchai  " });
 
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ id: "p1", displayName: "Somchai", pictureUrl: null, customName: "Khun Somchai", status: "ACTIVE" });
+    expect(await response.json()).toEqual({ id: "p1", displayName: "Somchai", pictureUrl: null, customName: "Khun Somchai", status: "ACTIVE", createdAt: 1000 });
   });
 
   test("clears the real name with null or blank text", async () => {
