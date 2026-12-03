@@ -34,6 +34,19 @@ If that API does not fit the installed version, stop and propose an alternative.
 Call the LINE Messaging API with `fetch`.
 Do not use `@line/bot-sdk`.
 
+## Configuration
+
+`MEDIA_BASE_URL` is not a secret.
+It is the public https origin of the storage bucket, for example `https://media.example.com`.
+It has no path and no trailing slash.
+The storage domain must be public.
+This code does not make the bucket public.
+Set it as a Worker var per environment.
+Without it, IMAGE and VIDEO jobs that use uploaded files retry and then dead-letter.
+Messages with legacy https media, TEXT, and FLEX still send.
+
+LINE gets `<origin>/<orgId>/<file>`.
+
 ## Layout, later
 
 `packages/core` holds the schedule engine and domain types, with no IO.

@@ -1,0 +1,1 @@
+ALTER TABLE `protocol_details` ADD `removed_at` integer;

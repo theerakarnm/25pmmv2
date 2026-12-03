@@ -1,0 +1,1 @@
+ALTER TABLE `organizations` ADD `line_token_rejected` integer DEFAULT 0 NOT NULL;
